@@ -1,0 +1,14 @@
+**
+!go.mod
+!*.go
+!internal/
+!internal/**
+!web/
+!web/package*.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src/**
+!web/public/**
+**/.env*
+**/*.env

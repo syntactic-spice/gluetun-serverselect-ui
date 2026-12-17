@@ -1,0 +1,66 @@
+[tools]
+go = "1.27.4"
+node = "26.13.1"
+
+[tasks.setup]
+run = "npm ci --prefix web"
+
+[tasks.frontend]
+run = "npm run build --prefix web"
+sources = ["web/src/**/*", "web/public/**/*", "web/*.json", "web/*.html", "web/*.ts"]
+outputs = ["web/dist/index.html"]
+
+[tasks.build]
+depends = ["frontend"]
+run = "CGO_ENABLED=0 go build -tags production -trimpath -o bin/serverselect ."
+
+[tasks.dev]
+depends = ["dev:api", "dev:web"]
+
+[tasks."dev:api"]
+run = "MOCK=true AUTH_MODE=none LISTEN_ADDR=127.0.0.1:8090 DATA_DIR=data/mock go run ."
+
+[tasks."dev:web"]
+run = "npm run dev --prefix web"
+
+[tasks.test]
+run = ["go test -race ./...", "npm test --prefix web"]
+
+[tasks.lint]
+run = ["go vet ./...", "npm run lint --prefix web"]
+
+[tasks.fmt]
+run = ["go fmt ./...", "npm run fmt --prefix web"]
+
+[tasks.check]
+depends = ["lint", "test", "build"]
+
+[tasks."docker:build"]
+tools = { "docker-cli" = "29" }
+run = "docker build -t gluetun-serverselect-ui:local ."
+
+[tasks."docker:up"]
+tools = { "docker-compose" = "2.40.3" }
+run = "docker-compose up -d --build"
+
+[tasks."docker:down"]
+tools = { "docker-compose" = "2.40.3" }
+run = "docker-compose down"
+
+[tasks.clean]
+run = "rm -rf bin web/dist"
+
+[tasks."test:browser"]
+run = "node web/tests/browser.mjs"
+
+[tasks."docker:exit"]
+tools = { "docker-compose" = "2.40.3" }
+run = "docker-compose -f compose.yaml -f compose.tailscale.yaml up -d --build"
+
+[tasks."docker:validate"]
+tools = { "docker-compose" = "2.40.3" }
+env = { GLUETUN_API_KEY = "placeholder", TS_AUTHKEY = "placeholder" }
+run = [
+  "docker-compose --env-file /dev/null -f compose.yaml config --quiet",
+  "docker-compose --env-file /dev/null -f compose.yaml -f compose.tailscale.yaml config --quiet"
+]

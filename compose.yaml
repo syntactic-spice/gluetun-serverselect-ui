@@ -1,0 +1,54 @@
+services:
+  gluetun:
+    image: qmcgaw/gluetun:v3.41.3
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    restart: unless-stopped
+    environment:
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
+      VPN_TYPE: ${VPN_TYPE:-wireguard}
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      OPENVPN_USER: ${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
+      UPDATER_PERIOD: 480h
+    configs:
+      - source: control
+        target: /gluetun/auth/config.toml
+    volumes:
+      - catalog:/gluetun
+
+  serverselect:
+    build: .
+    image: gluetun-serverselect-ui:local
+    restart: unless-stopped
+    depends_on:
+      gluetun:
+        condition: service_started
+    ports:
+      - "${UI_BIND:-127.0.0.1}:8090:8090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GLUETUN_URL: http://gluetun:8000
+      GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
+      AUTH_MODE: ${AUTH_MODE:-basic}
+      UI_PASSWORD: ${UI_PASSWORD:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
+    volumes:
+      - catalog:/gluetun:ro
+      - state:/data
+configs:
+  control:
+    content: |
+      [[roles]]
+      name = "serverselect"
+      routes = ["GET /v1/vpn/settings", "PUT /v1/vpn/settings", "GET /v1/vpn/status", "PUT /v1/vpn/status", "GET /v1/publicip/ip", "GET /v1/portforward", "GET /v1/updater/status", "PUT /v1/updater/status"]
+      auth = "apikey"
+      apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
+volumes:
+  catalog:
+  state:
