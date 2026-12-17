@@ -1,6 +1,8 @@
 services:
   gluetun:
-    image: qmcgaw/gluetun:v3.41.3
+    # Includes Gluetun #3485, which prevents cancelled startup checks from
+    # restarting the VPN during server changes. Pin the multi-platform index.
+    image: qmcgaw/gluetun:3.41.4-rc2@sha256:988620c7af8ca65dfd88e018d7dd0b7a7cae1423029462a136b4d8e6cf83f446
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     restart: unless-stopped

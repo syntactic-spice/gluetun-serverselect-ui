@@ -17,13 +17,15 @@ Open the local URL printed by Vite (normally http://127.0.0.1:5173). The **Demo*
 
 ## Run with Windscribe Pro
 
-Use a Linux host with Docker Engine, Compose 2.23.1 or newer, and `/dev/net/tun`. The [base Compose file](compose.yaml) builds the UI locally and pins Gluetun v3.41.3. Only the WebUI port is published, on loopback by default.
+Use a Linux host with Docker Engine, Compose 2.23.1 or newer, and `/dev/net/tun`. The [base Compose file](compose.yaml) builds the UI locally and pins the Gluetun 3.41.4-rc2 release candidate by digest. It contains [the fix for cancelled startup checks triggering repeated restarts](https://github.com/qdm12/gluetun/pull/3485), which is missing from v3.41.3. Only the WebUI port is published, on loopback by default.
 
 1. Copy the template with `cp -n .env.example .env` and run `chmod 600 .env`.
-2. Run `docker run --rm qmcgaw/gluetun:v3.41.3 genkey`. Set `GLUETUN_API_KEY` to the result and set a separate strong `UI_PASSWORD`.
+2. Run `docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey`. Set `GLUETUN_API_KEY` to the result and set a separate strong `UI_PASSWORD`.
 3. Enter the private key, preshared key and interface address from a generated [Windscribe WireGuard configuration](https://windscribe.com/getconfig/wireguard). For OpenVPN set `VPN_TYPE=openvpn` and enter the [generated OpenVPN username and password](https://windscribe.com/getconfig/openvpn). Leave unused fields blank.
 4. Run `mise run docker:up` or `docker compose up -d --build`. Open http://127.0.0.1:8090 and sign in as **admin**. From a different machine use an SSH tunnel or an HTTPS reverse proxy.
 5. Choose a row, click **Connect**, and confirm the hostname. Verify the tunnel reports a public IP. Use **Activity** for failures and recovery attempts. Stop the stack with `mise run docker:down`.
+
+**Upgrading from v3.41.3** — Run `docker compose up -d --build` with the same Compose files used to start the stack. This recreates Gluetun and briefly interrupts VPN traffic. Rebuilding only the UI leaves the old restart behavior in place. If you use the Tailscale override, use `mise run docker:exit` from a connection independent of that exit node.
 
 For another provider, change the Gluetun service according to its [provider setup instructions](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers). The UI discovers the active provider and protocol. It only lists catalog entries with a selectable hostname for that protocol. Provider account restrictions can still prevent a connection. Custom configurations without a catalog are unsupported.
 
@@ -62,6 +64,6 @@ The UI reads the local catalog every minute. **Refresh** triggers Gluetun's upda
 
 **Test latency** measures a TCP connection to port 443 from the UI container, outside the VPN. This reveals the host's outbound IP to the tested servers. Results expire after 15 minutes. A missing measurement can mean the port is closed. **Fastest** uses measured results in the filtered list. **Random** uses the selected location filters.
 
-A switch replaces location and hostname filters. The UI retries transient failures once and attempts to restore the prior filters on failure. It remembers the last successful hostname and reapplies it when a running Gluetun has different settings. Avoid multiple controllers managing the same instance. A manually stopped VPN stays stopped until requested.
+A switch replaces location and hostname filters. The UI checks whether Gluetun applied the filters before retrying. If they match, it waits for startup without forcing another restart. A switch has two 30-second attempts followed, if necessary, by up to 60 seconds to restore the previous selection. If the VPN stays stopped across three consecutive checks during recovery, the UI requests a start without issuing a stop. A public IP timeout means the UI could not verify connectivity. Check Gluetun's startup health, DNS and public IP logs. If the connection remains unverified, select another server or use **Reconnect**. It remembers the last successful hostname and reapplies it when a running Gluetun has different settings. Avoid multiple controllers managing the same instance. A manually stopped VPN stays stopped until requested.
 
 See [security and reverse proxy setup](SECURITY.md). This independent project is distributed under the [MIT license](LICENSE).

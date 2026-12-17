@@ -55,6 +55,24 @@ try {
       .click();
     await page.locator(".place").filter({ hasText: "Brazil" }).waitFor();
   }
+  // A failed rollback must not permanently disable server selection.
+  const failed = await (await page.request.get(base + "/api/state")).json();
+  failed.status.state = "connecting";
+  failed.status.healthy = false;
+  failed.status.ip = "";
+  failed.busy = "";
+  failed.error = "Timed out waiting for public IP";
+  await page.route("**/api/state", (route) => route.fulfill({ json: failed }));
+  // Hold the stream open. Closing a synthetic SSE response puts the UI offline.
+  await page.route("**/api/events", () => {});
+  await page.reload();
+  await page.getByText("Connection unverified", { exact: true }).waitFor();
+  await row.waitFor();
+  assert.equal(await button("Reconnect").isEnabled(), true);
+  assert.equal(
+    await row.getByRole("button", { name: "Connect", exact: true }).isEnabled(),
+    true,
+  );
   assert.deepEqual(errors, []);
   console.log("Passed desktop and mobile mock dashboard checks");
 } finally {

@@ -26,24 +26,47 @@ func (c *Client) wait(ctx context.Context, ready func() (bool, error)) error {
 
 // Gluetun marks its process running before the tunnel is usable, and clears
 // public_ip on teardown. Wait for both signals before reporting success.
-func (c *Client) verify(ctx context.Context, running bool) error {
-	return c.wait(ctx, func() (bool, error) {
+func (c *Client) verify(ctx context.Context, running, recoverStopped bool) error {
+	stoppedPolls := 0
+	waitingFor := "VPN status"
+	err := c.wait(ctx, func() (bool, error) {
 		state, err := c.state(ctx)
 		if err != nil {
 			return false, err
 		}
 		if !running {
+			waitingFor = "VPN to stop"
 			return state == "stopped", nil
 		}
+		// Gluetun can briefly report stopped while its health checker restarts
+		// a tunnel. Only intervene after repeated stopped responses, once per
+		// settings change. Never stop a tunnel that is starting or running.
+		if state == "stopped" {
+			stoppedPolls++
+		} else {
+			stoppedPolls = 0
+		}
 		if state != "running" {
+			waitingFor = fmt.Sprintf("VPN to reach running state (last status: %.32s)", state)
+			if recoverStopped && stoppedPolls >= 3 {
+				recoverStopped = false
+				if err := c.call(ctx, "vpn/status", loop{"running"}, nil); err != nil {
+					return false, fmt.Errorf("starting stopped VPN: %w", err)
+				}
+			}
 			return false, nil
 		}
+		waitingFor = "public IP after VPN startup (check Gluetun health, DNS and public IP logs)"
 		var ip publicIP
 		if err := c.call(ctx, "publicip/ip", nil, &ip); err != nil {
 			return false, err
 		}
 		return validIP(ip.IP), nil
 	})
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("timed out waiting for %s: %w", waitingFor, err)
+	}
+	return err
 }
 
 func (c *Client) setRunning(ctx context.Context, running bool) error {
@@ -54,7 +77,7 @@ func (c *Client) setRunning(ctx context.Context, running bool) error {
 	if err := c.call(ctx, "vpn/status", loop{desired}, nil); err != nil {
 		return err
 	}
-	return c.verify(ctx, running)
+	return c.verify(ctx, running, false)
 }
 
 func (c *Client) Control(ctx context.Context, action string) error {
@@ -99,38 +122,42 @@ func (c *Client) Control(ctx context.Context, action string) error {
 	}
 }
 
-func (c *Client) apply(ctx context.Context, desired filters, running, restart bool) error {
-	ctx, cancel := context.WithTimeout(ctx, c.attempt)
+// Gluetun restarts automatically on settings changes. A lost PUT response
+// can leave a restart in progress, so reconcile before repeating a write.
+func (c *Client) apply(ctx context.Context, desired filters, running bool, known *filters, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// A changed PUT already restarts the VPN. Unchanged settings leave it
-	// untouched, so an explicit restart is needed when retrying the same target.
-	patch := map[string]any{"provider": map[string]any{"server_selection": desired.normalized()}}
-	if err := c.call(ctx, "vpn/settings", patch, nil); err != nil {
-		return err
-	}
-	cfg, err := c.settings(ctx)
-	if err != nil {
-		return err
-	}
-	if !cfg.Provider.Filters.equal(desired) {
-		return errors.New("Gluetun did not apply the requested server filters")
-	}
-	if !running {
-		return c.setRunning(ctx, false)
-	}
-	if restart {
-		if err := c.setRunning(ctx, false); err != nil {
-			return err
+	if known == nil {
+		cfg, err := c.settings(ctx)
+		if err != nil {
+			return fmt.Errorf("reading current filters: %w", err)
 		}
+		known = cfg.Provider.Filters
+	}
+	if !known.equal(desired) {
+		patch := map[string]any{"provider": map[string]any{"server_selection": desired.normalized()}}
+		if err := c.call(ctx, "vpn/settings", patch, nil); err != nil {
+			return fmt.Errorf("applying server filters: %w", err)
+		}
+		cfg, err := c.settings(ctx)
+		if err != nil {
+			return fmt.Errorf("checking server filters: %w", err)
+		}
+		if !cfg.Provider.Filters.equal(desired) {
+			return errors.New("Gluetun did not apply the requested server filters")
+		}
+	}
+	if running {
+		return c.verify(ctx, true, true)
 	}
 	state, err := c.state(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("checking VPN status: %w", err)
 	}
-	if state == "stopped" {
-		return c.setRunning(ctx, true)
+	if state != "stopped" {
+		return c.setRunning(ctx, false)
 	}
-	return c.verify(ctx, true)
+	return nil
 }
 
 func rejected(err error) bool {
@@ -155,17 +182,17 @@ func (c *Client) Switch(ctx context.Context, s Selection) error {
 		return err
 	}
 	previous, target := *before.Provider.Filters, s.filters()
-	err = c.apply(ctx, target, true, false)
+	err = c.apply(ctx, target, true, &previous, c.attempt)
 	if err == nil || rejected(err) {
 		return err
 	}
 	if ctx.Err() == nil {
-		err = c.apply(ctx, target, true, true)
+		err = c.apply(ctx, target, true, nil, c.attempt)
 		if err == nil {
 			return nil
 		}
 	}
-	if rollback := c.apply(context.WithoutCancel(ctx), previous, state != "stopped", false); rollback != nil {
+	if rollback := c.apply(context.WithoutCancel(ctx), previous, state != "stopped", nil, 2*c.attempt); rollback != nil {
 		return fmt.Errorf("switch failed (%w), restoring previous selection failed (%v)", err, rollback)
 	}
 	return fmt.Errorf("switch failed (%w), previous selection restored", err)

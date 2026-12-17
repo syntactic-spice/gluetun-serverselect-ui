@@ -204,7 +204,11 @@ function App() {
   const unknown = offline || s.state === "unknown";
   const connected = !unknown && s.state === "connected";
   const waiting = Boolean(pending || busy || s.state === "connecting");
-  const locked = waiting || unknown;
+  // A timeout can leave Gluetun running without a public IP. Let the user
+  // choose a working server once the switch and rollback have both ended.
+  const recovering =
+    !unknown && s.state === "connecting" && !!state.error && !busy && !pending;
+  const locked = (waiting && !recovering) || unknown;
   const rows = filterServers(servers, state, tab, query, location, sort, asc);
   const best = fastest(rows, latency);
   const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1),
@@ -287,11 +291,13 @@ function App() {
                 <strong>
                   {connected
                     ? label(s) || s.hostname || "VPN connected"
-                    : waiting
-                      ? "Updating connection…"
-                      : unknown
-                        ? "Connection status unavailable"
-                        : "No active connection"}
+                    : recovering
+                      ? "Connection unverified"
+                      : waiting
+                        ? "Updating connection…"
+                        : unknown
+                          ? "Connection status unavailable"
+                          : "No active connection"}
                 </strong>
               </div>
               <p className="host">
@@ -312,11 +318,15 @@ function App() {
                           description: "The current VPN session will end.",
                           action: { action: "disconnect" },
                         })
-                      : send({ action: "connect" })
+                      : send({ action: recovering ? "reconnect" : "connect" })
                   }
                 >
                   <Power />
-                  {connected ? "Disconnect" : "Connect"}
+                  {connected
+                    ? "Disconnect"
+                    : recovering
+                      ? "Reconnect"
+                      : "Connect"}
                 </Button>
                 {connected && (
                   <Button

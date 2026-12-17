@@ -102,14 +102,14 @@ func TestRetryRollback(t *testing.T) {
 				if r.URL.Path == "/v1/vpn/settings" && r.Method == "PUT" {
 					writes++
 				}
-				if r.URL.Path == "/v1/publicip/ip" && writes < 3 {
+				if r.URL.Path == "/v1/publicip/ip" && writes < 2 {
 					return response(200, `{"public_ip":""}`)
 				}
 				return mock.RoundTrip(r)
 			})
 			c.attempt, c.poll = 40*time.Millisecond, time.Millisecond
 			err := c.Switch(t.Context(), Selection{City: "Paris"})
-			if err == nil || !strings.Contains(err.Error(), "previous selection restored") || writes != 3 || !mock.cfg.Provider.Filters.equal(initial) || mock.state != state {
+			if err == nil || !strings.Contains(err.Error(), "public IP") || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || !mock.cfg.Provider.Filters.equal(initial) || mock.state != state {
 				t.Fatalf("rollback: %v, %d writes, %s, %+v", err, writes, mock.state, *mock.cfg.Provider.Filters)
 			}
 		})
@@ -169,5 +169,98 @@ func TestUpdatedCatalogWait(t *testing.T) {
 	})
 	if err := c.Control(t.Context(), "refresh"); err != nil || calls != 3 {
 		t.Fatalf("calls=%d, %v", calls, err)
+	}
+}
+
+func TestRetryDoesNotInterruptStartup(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		c := New("", "", true)
+		c.attempt, c.poll = 50*time.Millisecond, time.Millisecond
+		mock := c.http.Transport
+		writes, reads := 0, 0
+		c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			switch r.Method + " " + r.URL.Path {
+			case "PUT /v1/vpn/status":
+				t.Fatal("interrupted Gluetun startup")
+			case "PUT /v1/vpn/settings":
+				writes++
+				if lost {
+					resp, err := mock.RoundTrip(r)
+					if err != nil {
+						t.Fatal(err)
+					}
+					resp.Body.Close()
+					return response(502, "")
+				}
+			case "GET /v1/vpn/settings":
+				reads++
+			case "GET /v1/publicip/ip":
+				if !lost && reads < 3 {
+					return response(200, `{"public_ip":""}`)
+				}
+			}
+			return mock.RoundTrip(r)
+		})
+		if err := c.Switch(t.Context(), Selection{Hostname: "new.example"}); err != nil || writes != 1 {
+			t.Fatalf("lost=%v: %d settings writes, %v", lost, writes, err)
+		}
+	}
+}
+
+func TestRetryUnappliedWrite(t *testing.T) {
+	c := New("", "", true)
+	mock := c.http.Transport
+	writes := 0
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "PUT" {
+			if r.URL.Path != "/v1/vpn/settings" {
+				t.Fatal("unexpected VPN restart")
+			}
+			writes++
+			if writes == 1 {
+				return response(503, "")
+			}
+		}
+		return mock.RoundTrip(r)
+	})
+	if err := c.Switch(t.Context(), Selection{Hostname: "new.example"}); err != nil || writes != 2 {
+		t.Fatalf("%d writes, %v", writes, err)
+	}
+}
+
+func TestRollbackRecoversStoppedVPN(t *testing.T) {
+	for _, persistent := range []bool{false, true} {
+		c := New("", "", true)
+		c.attempt, c.poll = 40*time.Millisecond, time.Millisecond
+		mock := c.http.Transport.(*mockTransport)
+		previous := mock.cfg.Provider.Filters.selection()
+		writes, starts, stopped := 0, 0, 0
+		c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			switch r.Method + " " + r.URL.Path {
+			case "PUT /v1/vpn/settings":
+				writes++
+			case "GET /v1/publicip/ip":
+				if writes == 1 {
+					return response(200, `{"public_ip":""}`)
+				}
+			case "GET /v1/vpn/status":
+				if writes == 2 && starts == 0 && (persistent || stopped < 2) {
+					stopped++
+					return response(200, `{"status":"stopped"}`)
+				}
+			case "PUT /v1/vpn/status":
+				var req loop
+				if json.NewDecoder(r.Body).Decode(&req) != nil || req.Status != "running" || stopped != 3 {
+					t.Fatalf("unexpected status request %+v after %d stopped polls", req, stopped)
+				}
+				starts++
+				return response(200, "running")
+			}
+			return mock.RoundTrip(r)
+		})
+		err := c.Switch(t.Context(), Selection{Hostname: "unreachable.example"})
+		if err == nil || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || mock.cfg.Provider.Filters.selection() != previous || (persistent && starts != 1) || (!persistent && starts != 0) {
+			t.Fatalf("persistent=%t writes=%d starts=%d err=%v", persistent, writes, starts, err)
+		}
 	}
 }
