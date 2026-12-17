@@ -7,5 +7,6 @@ web/dist/
 /bin/
 /data/
 /tailscale-state/
+/tailscale-compose/tailscale-state/
 *.log
 coverage/

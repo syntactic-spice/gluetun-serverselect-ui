@@ -36,16 +36,20 @@ run = ["go fmt ./...", "npm run fmt --prefix web"]
 depends = ["lint", "test", "build"]
 
 [tasks."docker:build"]
-tools = { "docker-cli" = "29" }
-run = "docker build -t gluetun-serverselect-ui:local ."
+description = "Build the local ServerSelect image without starting services"
+tools = { "docker-compose" = "2.40.3" }
+env = { GLUETUN_API_KEY = "placeholder" }
+run = "docker-compose --env-file /dev/null -f compose.dev.yaml build serverselect"
 
 [tasks."docker:up"]
 tools = { "docker-compose" = "2.40.3" }
-run = "docker-compose up -d --build"
+description = "Build and start Gluetun and ServerSelect for development"
+run = "docker-compose -f compose.dev.yaml up -d --build"
 
 [tasks."docker:down"]
 tools = { "docker-compose" = "2.40.3" }
-run = "docker-compose down"
+description = "Stop the development stack"
+run = "docker-compose -f compose.dev.yaml down"
 
 [tasks.clean]
 run = "rm -rf bin web/dist"
@@ -55,17 +59,90 @@ run = "node web/tests/browser.mjs"
 
 [tasks."docker:exit"]
 tools = { "docker-compose" = "2.40.3" }
-run = "docker-compose -f compose.yaml -f compose.tailscale.yaml up -d --build"
+description = "Start the Tailscale exit node with a prebuilt ServerSelect image"
+run = "docker-compose --project-directory . -f tailscale-compose/compose.yaml up -d"
 
 [tasks."docker:exit:down"]
 description = "Remove the exit-node stack in dependency order and keep persistent data"
 tools = { "docker-compose" = "2.40.3" }
-run = "docker-compose -f compose.yaml -f compose.tailscale.yaml down"
+run = "docker-compose --project-directory . -f tailscale-compose/compose.yaml down"
 
 [tasks."docker:validate"]
 tools = { "docker-compose" = "2.40.3" }
-env = { GLUETUN_API_KEY = "placeholder", TS_AUTHKEY = "placeholder" }
+env = { GLUETUN_API_KEY = "placeholder" }
 run = [
-  "docker-compose --env-file /dev/null -f compose.yaml config --quiet",
-  "docker-compose --env-file /dev/null -f compose.yaml -f compose.tailscale.yaml config --quiet"
+  "docker-compose --env-file /dev/null -f compose.dev.yaml config --quiet",
+  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null --project-directory . -f tailscale-compose/compose.yaml config --quiet"
 ]
+
+[tasks.release]
+description = "Check the project, create an annotated release tag and push only that tag to origin"
+usage = """
+arg "<version>" help="Stable version, e.g. 0.1.0 or v0.1.0"
+flag "--dry-run" help="Run checks and show the tag without creating or pushing it"
+"""
+run = '''
+set -eu
+version=${usage_version#v}
+if ! printf '%s\n' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+  echo "Expected a stable version such as 0.1.0" >&2
+  exit 1
+fi
+tag="v$version"
+git check-ref-format "refs/tags/$tag"
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+  echo "$tag already exists locally" >&2
+  exit 1
+fi
+if [ "${usage_dry_run:-false}" != true ] && ! git diff --quiet HEAD --; then
+  echo "Commit tracked changes before releasing." >&2
+  exit 1
+fi
+commit=$(git rev-parse --verify HEAD)
+mise run check
+mise run docker:validate
+if [ "${usage_dry_run:-false}" = true ]; then
+  echo "Dry run: would create $tag at $commit and push refs/tags/$tag to origin"
+  exit 0
+fi
+git tag -a "$tag" "$commit" -m "Release $tag"
+git push --no-follow-tags origin "refs/tags/$tag:refs/tags/$tag"
+'''
+
+[tasks."docker:publish"]
+description = "Build and push a single-platform GHCR image with a manual tag"
+tools = { "docker-cli" = "29" }
+usage = """
+arg "[tag]" help="Manual image tag (defaults to manual-<short SHA>)"
+flag "--dry-run" help="Print the destination without building or publishing"
+"""
+run = '''
+set -eu
+tag=${usage_tag:-manual-$(git rev-parse --short HEAD)}
+image="${GHCR_IMAGE:-ghcr.io/syntactic-spice/gluetun-serverselect-ui}:$tag"
+engine=${CONTAINER_ENGINE:-docker}
+if [ "${usage_dry_run:-false}" = true ]; then
+  echo "Dry run: would build and push $image using $engine"
+  exit 0
+fi
+"$engine" build -t "$image" --label org.opencontainers.image.source=https://github.com/syntactic-spice/gluetun-serverselect-ui .
+"$engine" push "$image"
+'''
+
+[tasks."docker:pull"]
+description = "Pull a GHCR image by tag (defaults to latest)"
+tools = { "docker-cli" = "29" }
+usage = """
+arg "[tag]" help="Image tag, e.g. v0.1.0"
+flag "--dry-run" help="Print the image without pulling"
+"""
+run = '''
+set -eu
+image="${GHCR_IMAGE:-ghcr.io/syntactic-spice/gluetun-serverselect-ui}:${usage_tag:-latest}"
+engine=${CONTAINER_ENGINE:-docker}
+if [ "${usage_dry_run:-false}" = true ]; then
+  echo "Dry run: would pull $image using $engine"
+  exit 0
+fi
+"$engine" pull "$image"
+'''

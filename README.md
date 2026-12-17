@@ -2,33 +2,41 @@
 
 A self-hosted server picker UI for one Gluetun instance. Uses Gluetun's control endpoint to change the server and connect/disconnect without recreating the container. Only lists servers available for the selected VPN provider.
 
-You can use it wherever you use Gluetun. I have included an example on how to set up a **Tailscale exit node** container so your internet traffic can still go through a VPN when connected to your tailnet.
+## Choose a Compose stack
 
-## Example: Tailscale exit node setup
-1. Copy the env template and restrict access to it:
-```sh
-cp .env.example .env
-chmod 600 .env
-```
-2. Generate API key for Gluetun's control endpoint:
-```sh
-docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
-```
-3. Collect/generate your VPN credentials, which depends on your provider. Instructions in [Gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
-4. Add new Linux server in your Tailscale machines console. Note the auth key.
-5. Enter values in your `.env` file, leaving any unneeded fields empty or default.
-    - See `SECURITY.md` for authentication options for the web UI.
-6. You can change the named volumes in `compose.yaml` and `compose.tailscale.yaml` to bind mounts if you wish. `catalog` must be a shared volume/folder between gluetun and serverselect.
-7. Run `docker compose -f compose.yaml -f compose.tailscale.yaml up -d --build`. UI runs on port `8090`; mapping has to be changed in the compose file.
-8. In Tailscale machines console, approve the new exit node. See [Tailscale's exit node guide](https://tailscale.com/docs/features/exit-nodes/configure).
-9. In the Tailscale client device, enable the exit node. Check client public IP against server select UI. Check that disconnecting in the UI prevents the client from accessing the internet.
-10. To stop the containers, use `docker-compose -f compose.yaml -f compose.tailscale.yaml down`
+| File | Services | ServerSelect image |
+| --- | --- | --- |
+| [tailscale-compose/compose.yaml](tailscale-compose/compose.yaml) | Gluetun, ServerSelect and a Tailscale exit node | Prebuilt image |
+| [compose.dev.yaml](compose.dev.yaml) | Gluetun and ServerSelect | Built from the checkout |
+
+Run one file at a time. Both use host port 8090. The development stack uses a separate Compose project and data volumes. Run the commands below from the repository root. The exit-node commands use `--project-directory .` to keep the original project name, named volumes, root `.env` and `./tailscale-state` directory.
+
+## Tailscale exit node
+
+1. Until the first GHCR release, build the local image from the checkout with `mise run docker:build` or `docker build -t localhost/gluetun-serverselect-ui:local .`. Repeat after updating the source. The standalone stack only needs the resulting image, [the user Compose file](tailscale-compose/compose.yaml) and your environment file.
+2. Copy the template with `cp -n .env.example .env` and run `chmod 600 .env`.
+3. Generate a control key with `docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey`. Set `GLUETUN_API_KEY`, a separate `UI_PASSWORD`, and your [VPN provider settings](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
+4. Generate a Tailscale auth key and set `TS_AUTHKEY`. The device identity persists in `./tailscale-state`.
+5. Run `docker compose --project-directory . -f tailscale-compose/compose.yaml up -d` or `mise run docker:exit`. The dashboard listens on port 8090 on all host interfaces by default. Set `UI_BIND=127.0.0.1` for local-only access. See [security and authentication](SECURITY.md).
+6. [Approve the exit node](https://tailscale.com/docs/features/exit-nodes/configure) in the Tailscale admin console and select it on a test client. Compare the client's public IP with the dashboard. Check that disconnecting the VPN prevents the client from reaching the internet through the host's ordinary connection.
+7. Stop the stack with `docker compose --project-directory . -f tailscale-compose/compose.yaml down` or `mise run docker:exit:down`. On Podman, run this before recreating Gluetun so Compose removes Tailscale first.
 
 [Userspace routing](https://tailscale.com/docs/reference/kernel-vs-userspace-routers) supports TCP and UDP with limited ICMP support. Tailscale starts after Gluetun is healthy. Switching interrupts active flows and may temporarily disconnect the exit node. Keep a management path independent of that node.
 
+For a fresh standalone installation outside this checkout, put `compose.yaml` and your private `.env` in the same directory and run `docker compose up -d` there. Tailscale stores its identity beside the Compose file in that case.
+
+## Local development with Gluetun
+
+Configure the VPN and UI credentials from steps 2 and 3 above. No Tailscale key is needed. Start with `mise run docker:up` and stop with `mise run docker:down`. The equivalent Compose commands are
+
+```sh
+docker compose -f compose.dev.yaml up -d --build
+docker compose -f compose.dev.yaml down
+```
+
 ## Existing Gluetun installation
 
-Attach the UI to the same private Docker network. Configure the eight routes listed in [compose.yaml](compose.yaml) in Gluetun's [control server](https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/control-server.md). Keep public IP collection enabled. Share the catalog read-only and give UID 65532 write access to the UI's separate data directory. The UI needs no Docker socket or VPN keys.
+Attach the UI to the same private Docker network. Configure the eight routes listed in [tailscale-compose/compose.yaml](tailscale-compose/compose.yaml) in Gluetun's [control server](https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/control-server.md). Keep public IP collection enabled. Share the catalog read-only and give UID 65532 write access to the UI's separate data directory. The UI needs no Docker socket or VPN keys.
 
 | Setting | Default or purpose |
 | --- | --- |
@@ -63,3 +71,17 @@ mise install
 mise run setup
 mise run dev
 ```
+
+## GitHub Container Registry
+
+The [release workflow](.github/workflows/ci.yml) publishes Linux amd64 and arm64 images to `ghcr.io/syntactic-spice/gluetun-serverselect-ui`. A stable Git tag such as `v0.1.0` produces `v0.1.0`, `0.1.0`, `0.1`, `0`, `latest`, and a short SHA tag. Prereleases keep their version and SHA tags without moving the stable aliases. Publish stable releases in ascending order because each updates `latest`.
+
+### Run a published image
+
+After the first release, set `SERVERSELECT_IMAGE` in your environment file to the published image, for example `ghcr.io/syntactic-spice/gluetun-serverselect-ui:v0.1.0`. Run `docker compose --project-directory . -f tailscale-compose/compose.yaml pull serverselect` and `docker compose --project-directory . -f tailscale-compose/compose.yaml up -d`. The local development build remains independent of this setting.
+
+### Publish a release
+
+Run `mise run release 0.1.0 --dry-run` to validate the build and Compose files without creating or pushing a tag. Once the intended release files are committed, `mise run release 0.1.0` repeats those checks, creates an annotated tag at HEAD, and pushes only that tag to `origin`. GitHub Actions uses its built-in token to publish the images after CI passes. The task accepts a version with or without the leading `v`.
+
+For a manual single-platform build, authenticate to GHCR with your container engine and run `mise run docker:publish`. The default tag is `manual-<short SHA>`. Supply a custom tag such as `mise run docker:publish preview` to override it. Use a separate tag to avoid replacing a multi-platform release. Both `docker:publish` and `docker:pull` accept `--dry-run`. Set `CONTAINER_ENGINE=podman` to use Podman and `GHCR_IMAGE` to override the registry path for a fork.

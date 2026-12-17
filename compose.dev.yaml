@@ -1,3 +1,5 @@
+# Local build with a separate project and data volumes.
+name: gluetun-serverselect-dev
 services:
   gluetun:
     # Includes Gluetun #3485, which prevents cancelled startup checks from
@@ -6,8 +8,7 @@ services:
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     restart: unless-stopped
-    # Podman may not inherit a health check from the image. The Tailscale
-    # override waits for this probe before joining Gluetun's network.
+    # Podman may not inherit a health check from the image.
     healthcheck:
       test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
       interval: 10s

@@ -1,0 +1,83 @@
+services:
+  gluetun:
+    # Includes Gluetun #3485, which prevents cancelled startup checks from
+    # restarting the VPN during server changes. Pin the multi-platform index.
+    image: qmcgaw/gluetun:3.41.4-rc2@sha256:988620c7af8ca65dfd88e018d7dd0b7a7cae1423029462a136b4d8e6cf83f446
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    restart: unless-stopped
+    # Podman may not inherit a health check from the image.
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    environment:
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
+      VPN_TYPE: ${VPN_TYPE:-wireguard}
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      OPENVPN_USER: ${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
+      UPDATER_PERIOD: 480h
+    configs:
+      - source: control
+        target: /gluetun/auth/config.toml
+    volumes:
+      - catalog:/gluetun
+
+  serverselect:
+    # Use a prebuilt image. Switch the default to GHCR after the first release.
+    image: ${SERVERSELECT_IMAGE:-localhost/gluetun-serverselect-ui:local}
+    restart: unless-stopped
+    depends_on:
+      gluetun:
+        condition: service_started
+    # Comment out ports if using reverse proxy
+    ports:
+      - "${UI_BIND:-0.0.0.0}:8090:8090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GLUETUN_URL: http://gluetun:8000
+      GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
+      AUTH_MODE: ${AUTH_MODE:-basic}
+      UI_PASSWORD: ${UI_PASSWORD:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
+    volumes:
+      - catalog:/gluetun:ro
+      - state:/data
+
+  tailscale:
+    image: tailscale/tailscale:stable
+    network_mode: service:gluetun
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+    environment:
+      TS_HOSTNAME: ${TS_HOSTNAME:-gluetun-exit}
+      TS_AUTHKEY: ${TS_AUTHKEY:?Provide a Tailscale auth key}
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_EXTRA_ARGS: --advertise-exit-node --accept-dns=false
+    volumes:
+      - ./tailscale-state:/var/lib/tailscale
+
+configs:
+  control:
+    content: |
+      [[roles]]
+      name = "serverselect"
+      routes = ["GET /v1/vpn/settings", "PUT /v1/vpn/settings", "GET /v1/vpn/status", "PUT /v1/vpn/status", "GET /v1/publicip/ip", "GET /v1/portforward", "GET /v1/updater/status", "PUT /v1/updater/status"]
+      auth = "apikey"
+      apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
+volumes:
+  catalog:
+  state:
