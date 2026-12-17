@@ -430,6 +430,11 @@ td .connect:hover {
   align-items: center;
   gap: 9px;
   padding: 12px;
+}
+.pager:first-child {
+  border-bottom: 1px solid var(--rule);
+}
+.pager:last-child {
   border-top: 1px solid var(--rule);
 }
 .empty {

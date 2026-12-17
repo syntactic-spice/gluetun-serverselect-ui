@@ -132,6 +132,25 @@ const progress: Record<string, string> = {
   reconnect: "Reconnecting…",
   connect: "Connecting…",
 };
+function OfflineNotice({ initial = false }: { initial?: boolean }) {
+  return (
+    <div className="notice" role="alert">
+      <span>
+        {initial
+          ? "Unable to reach the dashboard. Retrying…"
+          : "Dashboard connection lost. Reconnecting…"}
+      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => window.location.reload()}
+      >
+        <RefreshCw />
+        Refresh page
+      </Button>
+    </div>
+  );
+}
 function App() {
   const { state, servers, error, catalogError, offline, pending, send, clear } =
     useDashboard();
@@ -193,10 +212,12 @@ function App() {
     return (
       <>
         {header}
-        <main className="wrap mt-10" role="status">
-          {offline
-            ? "Unable to reach the dashboard. Retrying…"
-            : "Loading connection…"}
+        <main className="wrap mt-10">
+          {offline ? (
+            <OfflineNotice initial />
+          ) : (
+            <span role="status">Loading connection…</span>
+          )}
         </main>
       </>
     );
@@ -214,6 +235,36 @@ function App() {
   const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1),
     index = Math.min(page, last);
   const shown = rows.slice(index * pageSize, (index + 1) * pageSize);
+  function pager(position: "above" | "below") {
+    return (
+      last > 0 && (
+        <nav className="pager" aria-label={`Server pages ${position} table`}>
+          <span>
+            {index * pageSize + 1}–{index * pageSize + shown.length} of{" "}
+            {rows.length}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Previous page"
+            disabled={!index}
+            onClick={() => setPage(index - 1)}
+          >
+            <ChevronLeft />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label="Next page"
+            disabled={index === last}
+            onClick={() => setPage(index + 1)}
+          >
+            <ChevronRight />
+          </Button>
+        </nav>
+      )
+    );
+  }
   function order(key: Sort) {
     setAsc(key === sort ? !asc : true);
     setSort(key);
@@ -240,9 +291,7 @@ function App() {
     setTab("All");
   }
   const activeFilters = Object.values(location).filter(Boolean).length;
-  const notice = offline
-    ? "Dashboard connection lost. Reconnecting…"
-    : error || catalogError || state.error;
+  const notice = error || catalogError || state.error;
   const provider = s.provider?.replace(/^./, (c) => c.toUpperCase());
   const protocol = /wireguard/i.test(s.protocol)
     ? "WireGuard"
@@ -257,15 +306,19 @@ function App() {
       {header}
       <main className="wrap">
         <h1 className="sr-only">VPN server dashboard</h1>
-        {notice && (
-          <div role="alert" className="notice">
-            {notice}
-            {(error || catalogError) && (
-              <Button variant="ghost" size="sm" onClick={clear}>
-                {catalogError ? "Retry" : "Dismiss"}
-              </Button>
-            )}
-          </div>
+        {offline ? (
+          <OfflineNotice />
+        ) : (
+          notice && (
+            <div role="alert" className="notice">
+              {notice}
+              {(error || catalogError) && (
+                <Button variant="ghost" size="sm" onClick={clear}>
+                  {catalogError ? "Retry" : "Dismiss"}
+                </Button>
+              )}
+            </div>
+          )
         )}
         <section className="hero" aria-label="Current VPN connection">
           <div className="scene">
@@ -516,6 +569,7 @@ function App() {
             </div>
           )}
           <div className="server-table">
+            {pager("above")}
             <table>
               <thead>
                 <tr>
@@ -627,32 +681,7 @@ function App() {
                 </Button>
               </div>
             )}
-            {last > 0 && (
-              <div className="pager">
-                <span>
-                  {index * pageSize + 1}–{index * pageSize + shown.length} of{" "}
-                  {rows.length}
-                </span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label="Previous page"
-                  disabled={!index}
-                  onClick={() => setPage(index - 1)}
-                >
-                  <ChevronLeft />
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label="Next page"
-                  disabled={index === last}
-                  onClick={() => setPage(index + 1)}
-                >
-                  <ChevronRight />
-                </Button>
-              </div>
-            )}
+            {pager("below")}
           </div>
         </section>
         <footer>Server list · {state.source || "Unknown source"}</footer>

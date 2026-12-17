@@ -23,13 +23,14 @@ services:
 
   serverselect:
     build: .
-    image: gluetun-serverselect-ui:local
+    image: localhost/gluetun-serverselect-ui:local
     restart: unless-stopped
     depends_on:
       gluetun:
         condition: service_started
+    # Comment out ports if using reverse proxy
     ports:
-      - "${UI_BIND:-127.0.0.1}:8090:8090"
+      - "${UI_BIND:-0.0.0.0}:8090:8090"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

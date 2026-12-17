@@ -34,6 +34,28 @@ try {
     );
     await button("Filters").click();
   }
+  const top = page.getByRole("navigation", {
+    name: "Server pages above table",
+  });
+  const bottom = page.getByRole("navigation", {
+    name: "Server pages below table",
+  });
+  await top.getByRole("button", { name: "Next page" }).click();
+  for (const pager of [top, bottom]) {
+    await pager.getByText(/^21–/).waitFor();
+    assert.equal(
+      await pager.getByRole("button", { name: "Previous page" }).isEnabled(),
+      true,
+    );
+  }
+  await bottom.getByRole("button", { name: "Previous page" }).click();
+  for (const pager of [top, bottom]) {
+    await pager.getByText(/^1–20 of/).waitFor();
+    assert.equal(
+      await pager.getByRole("button", { name: "Previous page" }).isDisabled(),
+      true,
+    );
+  }
   await button("Use light theme").click();
   await button("Use dark theme").click();
   await button("Activity history").click();
@@ -73,6 +95,29 @@ try {
     await row.getByRole("button", { name: "Connect", exact: true }).isEnabled(),
     true,
   );
+  await page.unroute("**/api/events");
+  await page.unroute("**/api/state");
+  await page.route("**/api/events", (route) => route.abort());
+  await page.reload();
+  await page.getByText("Dashboard connection lost. Reconnecting…").waitFor();
+  async function refreshFromNotice() {
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      320,
+    );
+    await Promise.all([
+      page.waitForEvent("domcontentloaded"),
+      button("Refresh page").click(),
+    ]);
+  }
+  await page.route("**/api/state", (route) => route.abort());
+  await refreshFromNotice();
+  await page.getByText("Unable to reach the dashboard. Retrying…").waitFor();
+  await page.unroute("**/api/events");
+  await page.unroute("**/api/state");
+  await refreshFromNotice();
+  await row.waitFor();
+  assert.equal(await button("Refresh page").count(), 0);
   assert.deepEqual(errors, []);
   console.log("Passed desktop and mobile mock dashboard checks");
 } finally {
