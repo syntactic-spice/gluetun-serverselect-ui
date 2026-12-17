@@ -10,7 +10,7 @@ const variants = cva(
     variants: {
       variant: {
         default: "bg-accent text-ink hover:brightness-110",
-        outline: "border border-edge bg-panel hover:bg-hover",
+        outline: "bg-panel shadow-(--shadow-small) hover:bg-hover",
         ghost: "hover:bg-hover",
         danger: "bg-danger text-ink hover:brightness-110",
       },

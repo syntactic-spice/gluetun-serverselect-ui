@@ -1,43 +1,28 @@
-# Gluetun ServerSelect UI
+# Gluetun ServerSelect
 
-A self-hosted server picker for one Gluetun instance. Search by location or hostname, save favorites, compare TCP latency, and switch the VPN without recreating the container. The responsive dashboard includes light and dark Gruvbox themes, recent selections, and connection activity.
+A self-hosted server picker UI for one Gluetun instance. Uses Gluetun's control endpoint to change the server and connect/disconnect without recreating the container. Only lists servers available for the selected VPN provider.
 
-## Try it without VPN credentials
+You can use it wherever you use Gluetun. I have included an example on how to set up a **Tailscale exit node** container so your internet traffic can still go through a VPN when connected to your tailnet.
 
-With [mise](https://mise.jdx.dev/) installed, review and trust the project configuration, then run
-
+## Example: Tailscale exit node setup
+1. Copy the env template and restrict access to it:
 ```sh
-mise trust
-mise install
-mise run setup
-mise run dev
+cp .env.example .env
+chmod 600 .env
 ```
-
-Open the local URL printed by Vite (normally http://127.0.0.1:5173). The **Demo** badge indicates a simulated Windscribe tunnel and synthetic measurements. The demo uses separate state in `data/mock`.
-
-## Run with Windscribe Pro
-
-Use a Linux host with Docker Engine, Compose 2.23.1 or newer, and `/dev/net/tun`. The [base Compose file](compose.yaml) builds the UI locally and pins the Gluetun 3.41.4-rc2 release candidate by digest. It contains [the fix for cancelled startup checks triggering repeated restarts](https://github.com/qdm12/gluetun/pull/3485), which is missing from v3.41.3. Only the WebUI port is published, on loopback by default.
-
-1. Copy the template with `cp -n .env.example .env` and run `chmod 600 .env`.
-2. Run `docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey`. Set `GLUETUN_API_KEY` to the result and set a separate strong `UI_PASSWORD`.
-3. Enter the private key, preshared key and interface address from a generated [Windscribe WireGuard configuration](https://windscribe.com/getconfig/wireguard). For OpenVPN set `VPN_TYPE=openvpn` and enter the [generated OpenVPN username and password](https://windscribe.com/getconfig/openvpn). Leave unused fields blank.
-4. Run `mise run docker:up` or `docker compose up -d --build`. Open http://127.0.0.1:8090 and sign in as **admin**. From a different machine use an SSH tunnel or an HTTPS reverse proxy.
-5. Choose a row, click **Connect**, and confirm the hostname. Verify the tunnel reports a public IP. Use **Activity** for failures and recovery attempts. Stop the stack with `mise run docker:down`.
-
-**Upgrading from v3.41.3** — Run `docker compose up -d --build` with the same Compose files used to start the stack. This recreates Gluetun and briefly interrupts VPN traffic. Rebuilding only the UI leaves the old restart behavior in place. If you use the Tailscale override, use `mise run docker:exit` from a connection independent of that exit node.
-
-For another provider, change the Gluetun service according to its [provider setup instructions](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers). The UI discovers the active provider and protocol. It only lists catalog entries with a selectable hostname for that protocol. Provider account restrictions can still prevent a connection. Custom configurations without a catalog are unsupported.
-
-## Tailscale exit node
-
-The [Tailscale override](compose.tailscale.yaml) runs Tailscale in Gluetun's network namespace. Its userspace network stack opens outbound connections through Gluetun. The WebUI stays on the host's loopback address and remains accessible locally while the tunnel reconnects.
-
-1. Create a Tailscale auth key for this device and set `TS_AUTHKEY` in the private environment file. Optionally set `TS_HOSTNAME`.
-2. Run `mise run docker:exit` or `docker compose -f compose.yaml -f compose.tailscale.yaml up -d --build`.
-3. In the Tailscale admin console, approve **Use as exit node** for `gluetun-exit`. Restrict exit-node use to intended users in your tailnet policy. Select the node on a test client. See [Tailscale's exit node guide](https://tailscale.com/docs/features/exit-nodes/configure).
-4. Compare the client's public IPv4 address with the dashboard. Check DNS and IPv6 separately. Disconnect the VPN from the local UI and verify the test client cannot reach the internet via the host's ordinary address. Reconnect and repeat after a switch before relying on the setup.
-5. Stop both services with `docker compose -f compose.yaml -f compose.tailscale.yaml down`. The Tailscale identity remains in its named volume.
+2. Generate API key for Gluetun's control endpoint:
+```sh
+docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
+```
+3. Collect/generate your VPN credentials, which depends on your provider. Instructions in [Gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
+4. Add new Linux server in your Tailscale machines console. Note the auth key.
+5. Enter values in your `.env` file, leaving any unneeded fields empty or default.
+    - See `SECURITY.md` for authentication options for the web UI.
+6. You can change the named volumes in `compose.yaml` and `compose.tailscale.yaml` to bind mounts if you wish. `catalog` must be a shared volume/folder between gluetun and serverselect.
+7. Run `docker compose -f compose.yaml -f compose.tailscale.yaml up -d --build`. UI runs on port `8090`; mapping has to be changed in the compose file.
+8. In Tailscale machines console, approve the new exit node. See [Tailscale's exit node guide](https://tailscale.com/docs/features/exit-nodes/configure).
+9. In the Tailscale client device, enable the exit node. Check client public IP against server select UI. Check that disconnecting in the UI prevents the client from accessing the internet.
+10. To stop the containers, use `docker-compose -f compose.yaml -f compose.tailscale.yaml down`
 
 [Userspace routing](https://tailscale.com/docs/reference/kernel-vs-userspace-routers) supports TCP and UDP with limited ICMP support. Tailscale starts after Gluetun is healthy. Switching interrupts active flows and may temporarily disconnect the exit node. Keep a management path independent of that node.
 
@@ -62,8 +47,19 @@ The UI polls Gluetun every five seconds and streams changes to the browser. Heal
 
 The UI reads the local catalog every minute. **Refresh** triggers Gluetun's updater. The Compose example also enables updates every 480 hours. If the local list is missing, a bundled [23-provider snapshot](https://github.com/qdm12/gluetun-servers/tree/d0e152239e9a28a1456e07f1fde09c8dfab8e7d9/pkg/servers) is used under its [MIT license](internal/catalog/LICENSE.servers). The snapshot can differ from Gluetun's current data.
 
-**Test latency** measures a TCP connection to port 443 from the UI container, outside the VPN. This reveals the host's outbound IP to the tested servers. Results expire after 15 minutes. A missing measurement can mean the port is closed. **Fastest** uses measured results in the filtered list. **Random** uses the selected location filters.
+**Test latency** measures a TCP connection to port 443 from the UI container, outside the VPN. This reveals the host's outbound IP to the tested servers. Results expire after 15 minutes. A missing measurement can mean the port is closed. **Fastest** uses measured results in the filtered list. **Random** picks from all matching servers across every page, respecting the active tab, search, and location filters. Confirm the selected hostname before connecting.
 
 A switch replaces location and hostname filters. The UI checks whether Gluetun applied the filters before retrying. If they match, it waits for startup without forcing another restart. A switch has two 30-second attempts followed, if necessary, by up to 60 seconds to restore the previous selection. If the VPN stays stopped across three consecutive checks during recovery, the UI requests a start without issuing a stop. A public IP timeout means the UI could not verify connectivity. Check Gluetun's startup health, DNS and public IP logs. If the connection remains unverified, select another server or use **Reconnect**. It remembers the last successful hostname and reapplies it when a running Gluetun has different settings. Avoid multiple controllers managing the same instance. A manually stopped VPN stays stopped until requested.
 
 See [security and reverse proxy setup](SECURITY.md). This independent project is distributed under the [MIT license](LICENSE).
+
+## Try just the UI
+
+With [mise](https://mise.jdx.dev/) installed, review and trust the project configuration, then run
+
+```sh
+mise trust
+mise install
+mise run setup
+mise run dev
+```

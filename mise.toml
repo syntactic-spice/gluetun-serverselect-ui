@@ -57,6 +57,11 @@ run = "node web/tests/browser.mjs"
 tools = { "docker-compose" = "2.40.3" }
 run = "docker-compose -f compose.yaml -f compose.tailscale.yaml up -d --build"
 
+[tasks."docker:exit:down"]
+description = "Remove the exit-node stack in dependency order and keep persistent data"
+tools = { "docker-compose" = "2.40.3" }
+run = "docker-compose -f compose.yaml -f compose.tailscale.yaml down"
+
 [tasks."docker:validate"]
 tools = { "docker-compose" = "2.40.3" }
 env = { GLUETUN_API_KEY = "placeholder", TS_AUTHKEY = "placeholder" }

@@ -16,6 +16,4 @@ services:
       TS_USERSPACE: "true"
       TS_EXTRA_ARGS: --advertise-exit-node --accept-dns=false
     volumes:
-      - tailscale-state:/var/lib/tailscale
-volumes:
-  tailscale-state:
+      - ./tailscale-state:/var/lib/tailscale

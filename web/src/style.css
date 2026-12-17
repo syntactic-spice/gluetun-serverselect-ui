@@ -22,6 +22,9 @@
   --ink: #112924;
   --tint: #2d3935;
   --scene: #252e2c;
+  --shadow-small: 0 2px 6px #080a0a40;
+  --shadow-panel: 0 3px 6px #080a0a33, 0 10px 26px -6px #080a0a66;
+  --shadow-dialog: 0 12px 48px #080a0a80;
   --faint: #a39c8d;
   font-family: "Manrope Variable", sans-serif;
   font-weight: 550;
@@ -44,6 +47,9 @@
   --ink: #fff9ec;
   --tint: #e3ecdc;
   --scene: #e7e6cf;
+  --shadow-small: 0 2px 6px #5d452323;
+  --shadow-panel: 0 3px 6px #5d452314, 0 10px 26px -6px #5d45232b;
+  --shadow-dialog: 0 12px 48px #36251247;
 }
 body {
   min-width: 320px;
@@ -65,7 +71,7 @@ svg {
   margin-inline: auto;
 }
 header {
-  border-bottom: 1px solid var(--rule);
+  box-shadow: var(--shadow-small);
 }
 header .wrap {
   height: 76px;
@@ -108,7 +114,8 @@ header .wrap {
 .server-table,
 dialog {
   background: var(--panel);
-  border: 1px solid var(--edge);
+  border: none;
+  box-shadow: var(--shadow-panel);
   border-radius: 15px;
   overflow: hidden;
 }
@@ -259,7 +266,7 @@ h2 {
   display: flex;
   align-items: center;
   background: var(--panel);
-  border: 1px solid var(--edge);
+  box-shadow: var(--shadow-small);
   border-radius: 10px;
   padding: 3px;
   margin-right: auto;
@@ -290,7 +297,7 @@ h2 {
 select {
   height: 40px;
   border-radius: 8px;
-  border: 1px solid var(--edge);
+  box-shadow: var(--shadow-small);
   background: var(--panel);
   padding: 0 12px;
   color: var(--muted);
@@ -308,7 +315,8 @@ select {
   color: var(--fg);
 }
 .search:focus-within {
-  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .search input::placeholder {
   color: var(--faint);
@@ -319,7 +327,7 @@ select {
   align-items: end;
   flex-wrap: wrap;
   padding: 15px;
-  border: 1px solid var(--edge);
+  box-shadow: var(--shadow-panel);
   border-radius: 12px;
   background: var(--panel);
   margin-bottom: 15px;
@@ -405,7 +413,7 @@ tbody tr:hover {
 }
 td .connect {
   color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
   padding-inline: 16px;
 }
 td .connect:hover {
@@ -449,6 +457,7 @@ footer {
   display: none;
 }
 dialog {
+  box-shadow: var(--shadow-dialog);
   margin: auto;
   width: min(92vw, 450px);
   max-height: 80dvh;
@@ -481,7 +490,7 @@ dialog::backdrop {
     padding-inline: 10px;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 840px) {
   .tools {
     flex-wrap: wrap;
   }
@@ -494,6 +503,8 @@ dialog::backdrop {
   .search {
     flex: 1;
   }
+}
+@media (max-width: 760px) {
   .desktop-host,
   .hide-mobile {
     display: none;
@@ -710,5 +721,14 @@ dialog::backdrop {
   * {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .search {
+    flex: 1 0 100%;
+  }
+  .tools > button {
+    flex: 1;
   }
 }

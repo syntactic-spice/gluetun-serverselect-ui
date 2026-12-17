@@ -76,7 +76,7 @@ func (a authConfig) protect(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if !a.authorized(r) {
 			if a.mode == "basic" {
-				h.Set("WWW-Authenticate", `Basic realm="Gluetun ServerSelect UI", charset="UTF-8"`)
+				h.Set("WWW-Authenticate", `Basic realm="Gluetun ServerSelect", charset="UTF-8"`)
 			}
 			http.Error(w, "Authentication required", http.StatusUnauthorized)
 			return
@@ -135,7 +135,7 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(deadline)
 	}()
-	log.Printf("Gluetun ServerSelect UI listening on %s (mock=%t)", server.Addr, mock)
+	log.Printf("Gluetun ServerSelect listening on %s (mock=%t)", server.Addr, mock)
 	if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(fmt.Errorf("listen: %w", err))
 	}

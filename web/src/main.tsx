@@ -180,7 +180,7 @@ function App() {
         <div className="brand flex gap-2.5 items-center">
           <img width="33" height="37" src="/mark.svg" alt="" />
           <div>
-            Gluetun <span>ServerSelect UI</span>
+            Gluetun <span>ServerSelect</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -486,6 +486,17 @@ function App() {
               <SlidersHorizontal />
               Filters{activeFilters ? " · " + activeFilters : ""}
             </Button>
+            <Button
+              variant="outline"
+              disabled={locked || !rows.length}
+              title="Choose a random server from all matching results across pages"
+              onClick={() =>
+                choose(rows[Math.floor(Math.random() * rows.length)])
+              }
+            >
+              <Shuffle />
+              Random
+            </Button>
           </div>
           {filters && (
             <div className="filters">
@@ -536,25 +547,6 @@ function App() {
               <Button
                 size="sm"
                 variant="outline"
-                disabled={locked || !servers.length}
-                title="Random server matching location filters only"
-                onClick={() =>
-                  select({
-                    title: "Connect at random?",
-                    description:
-                      "Choose any server in " +
-                      (label(location) || "all locations") +
-                      ". Search text and favorites do not apply.",
-                    action: { action: "random", ...location },
-                  })
-                }
-              >
-                <Shuffle />
-                Random
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
                 title="Choose the lowest measured latency in these results"
                 disabled={locked || !best}
                 onClick={() => choose(best)}
@@ -562,10 +554,7 @@ function App() {
                 <Zap />
                 Fastest
               </Button>
-              <p>
-                Random uses location filters only. Fastest uses measured results
-                in this list.
-              </p>
+              <p>Fastest uses measured results in this list.</p>
             </div>
           )}
           <div className="server-table">

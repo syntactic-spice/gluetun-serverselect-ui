@@ -16,7 +16,21 @@ try {
   );
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.locator("tbody tr").first().waitFor();
-  for (const width of [1280, 768, 390, 320]) {
+  assert.equal(await page.title(), "Gluetun ServerSelect");
+  async function checkRandom(expected) {
+    const hosts =
+      expected ?? (await page.locator("tbody .desktop-host").allTextContents());
+    await button("Random").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    const text = await dialog.innerText();
+    assert.ok(
+      hosts.some((host) => text.includes(host)),
+      "Random chose a server outside the matching list",
+    );
+    await button("Cancel").click();
+  }
+  for (const width of [1280, 841, 768, 481, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => document.fonts.ready);
     assert.equal(
@@ -27,6 +41,22 @@ try {
       await page.screenshot({
         path: process.env.SCREENSHOTS + "/dashboard-" + width + ".png",
       });
+    const random = await button("Random").boundingBox();
+    const filters = await button("Filters").boundingBox();
+    assert.equal(random.y, filters.y);
+    assert.ok(random.x > filters.x);
+    for (const control of [
+      button("Random"),
+      button("Filters"),
+      page.locator(".search"),
+    ]) {
+      const style = await control.evaluate((el) => [
+        getComputedStyle(el).borderLeftWidth,
+        getComputedStyle(el).boxShadow,
+      ]);
+      assert.equal(style[0], "0px");
+      assert.notEqual(style[1], "none");
+    }
     await button("Filters").click();
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth),
@@ -40,6 +70,10 @@ try {
   const bottom = page.getByRole("navigation", {
     name: "Server pages below table",
   });
+  const firstHost = await page
+    .locator("tbody .desktop-host")
+    .first()
+    .textContent();
   await top.getByRole("button", { name: "Next page" }).click();
   for (const pager of [top, bottom]) {
     await pager.getByText(/^21–/).waitFor();
@@ -48,6 +82,16 @@ try {
       true,
     );
   }
+  // Force the first matching result while viewing the second page.
+  await page.evaluate(() => {
+    window.savedRandom = Math.random;
+    Math.random = () => 0;
+  });
+  await checkRandom([firstHost]);
+  await page.evaluate(() => {
+    Math.random = window.savedRandom;
+    delete window.savedRandom;
+  });
   await bottom.getByRole("button", { name: "Previous page" }).click();
   for (const pager of [top, bottom]) {
     await pager.getByText(/^1–20 of/).waitFor();
@@ -65,8 +109,17 @@ try {
   if ((await star.getAttribute("aria-pressed")) === "false") await star.click();
   await button("Favorites").click();
   await row.waitFor();
+  await checkRandom();
   await button("All servers").click();
+  await button("Filters").click();
+  await page.getByLabel("region", { exact: false }).selectOption("Netherlands");
+  await checkRandom();
+  await button("Reset").click();
+  await button("Filters").click();
+  await page.getByRole("searchbox").fill("no such server");
+  assert.equal(await button("Random").isDisabled(), true);
   await page.getByRole("searchbox").fill("Brazil");
+  await checkRandom();
   await button("Test latency").click();
   await page.getByText("197 ms", { exact: true }).waitFor();
   if (await button("Connect").count()) {
