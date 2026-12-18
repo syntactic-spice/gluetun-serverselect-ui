@@ -1,0 +1,149 @@
+# Linux with /dev/net/tun and Compose 2.27.1+ (network driver_opts).
+# Stop the shared-namespace stack first. If the /28 overlaps another network,
+# set EXIT_NETWORK_PREFIX to three unused private IPv4 octets, e.g. 10.42.99.
+# From the repo root, use --project-directory . to reuse state and credentials.
+services:
+  gluetun:
+    # Includes Gluetun #3485, which prevents cancelled startup checks from
+    # restarting the VPN during server changes. Pin the multi-platform index.
+    image: qmcgaw/gluetun:3.41.4-rc2@sha256:988620c7af8ca65dfd88e018d7dd0b7a7cae1423029462a136b4d8e6cf83f446
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    networks:
+      exit:
+        ipv4_address: ${EXIT_NETWORK_PREFIX:-172.30.247}.2
+        driver_opts:
+          com.docker.network.endpoint.sysctls: net.ipv4.conf.IFNAME.send_redirects=0
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.send_redirects: "0"
+      net.ipv4.conf.default.send_redirects: "0"
+    restart: unless-stopped
+    # Podman may not inherit a health check from the image.
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    environment:
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
+      VPN_TYPE: ${VPN_TYPE:-wireguard}
+      VPN_INTERFACE: tun0
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      OPENVPN_USER: ${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
+      UPDATER_PERIOD: 480h
+    configs:
+      - source: forwarding
+        target: /iptables/post-rules.txt
+      - source: control
+        target: /gluetun/auth/config.toml
+    volumes:
+      - catalog:/gluetun
+
+  serverselect:
+    # Keep IPAM from assigning Tailscale's .3 while it waits for VPN health.
+    networks:
+      exit:
+        ipv4_address: ${EXIT_NETWORK_PREFIX:-172.30.247}.4
+    # Use a prebuilt image. Switch the default to GHCR after the first release.
+    image: ${SERVERSELECT_IMAGE:-localhost/gluetun-serverselect-ui:local}
+    restart: unless-stopped
+    depends_on:
+      gluetun:
+        condition: service_started
+    # Comment out ports if using reverse proxy
+    ports:
+      - "${UI_BIND:-0.0.0.0}:8090:8090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GLUETUN_URL: http://gluetun:8000
+      GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
+      AUTH_MODE: ${AUTH_MODE:-basic}
+      UI_PASSWORD: ${UI_PASSWORD:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
+    volumes:
+      - catalog:/gluetun:ro
+      - state:/data
+
+  tailscale:
+    image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    networks:
+      exit:
+        ipv4_address: ${EXIT_NETWORK_PREFIX:-172.30.247}.3
+        driver_opts:
+          com.docker.network.endpoint.sysctls: net.ipv4.conf.IFNAME.accept_redirects=0
+    # Keep the peer port unpublished. On rootless Podman, rootlessport
+    # can occupy the host UDP socket needed for outbound NAT traversal.
+    dns: ["${EXIT_NETWORK_PREFIX:-172.30.247}.2"]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+      net.ipv4.conf.all.accept_redirects: "0"
+      net.ipv4.conf.default.accept_redirects: "0"
+    # Install policy before tailscaled creates tailscale0. Leave locally
+    # generated peer/control packets on Docker's ordinary default route.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        ip -4 route replace default via "$${VPN_GATEWAY}" dev eth0 table 101
+        ip -4 rule add pref 100 iif tailscale0 lookup 101
+        ip -4 rule add pref 101 iif tailscale0 unreachable
+        # IPv4-only exit. Block forwarded IPv6 on kernels that support it.
+        if [ -d /proc/sys/net/ipv6 ]; then
+          ip -6 rule add pref 100 iif tailscale0 unreachable
+        fi
+        exec /usr/local/bin/containerboot
+    depends_on:
+      gluetun:
+        condition: service_healthy
+        restart: true
+    restart: unless-stopped
+    environment:
+      VPN_GATEWAY: ${EXIT_NETWORK_PREFIX:-172.30.247}.2
+      TS_HOSTNAME: ${TS_HOSTNAME:-gluetun-exit}
+      TS_AUTHKEY: ${TS_AUTHKEY:?Provide a Tailscale auth key}
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      # Set TS_FIREWALL_MODE=iptables on legacy-only kernels.
+      TS_DEBUG_FIREWALL_MODE: ${TS_FIREWALL_MODE:-nftables}
+      TS_TAILSCALED_EXTRA_ARGS: --port=41642
+      TS_EXTRA_ARGS: --advertise-exit-node --accept-dns=false --snat-subnet-routes=true
+    volumes:
+      - ./tailscale-state:/var/lib/tailscale
+
+networks:
+  exit:
+    ipam:
+      config:
+        - subnet: ${EXIT_NETWORK_PREFIX:-172.30.247}.0/28
+
+configs:
+  # Tailscale SNATs forwarded packets to .3. Only permit egress on the
+  # VPN interface, including when the VPN default route disappears.
+  forwarding:
+    content: |
+      iptables -I FORWARD -i eth0 -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 ! -o tun0 -j DROP
+      iptables -I FORWARD -i eth0 -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -o tun0 -j ACCEPT
+      iptables -I FORWARD -i tun0 -o eth0 -d ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+      iptables -t nat -A POSTROUTING -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -o tun0 -j MASQUERADE
+      iptables -I INPUT -i eth0 -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -p tcp --dport 8000 -j DROP
+  control:
+    content: |
+      [[roles]]
+      name = "serverselect"
+      routes = ["GET /v1/vpn/settings", "PUT /v1/vpn/settings", "GET /v1/vpn/status", "PUT /v1/vpn/status", "GET /v1/publicip/ip", "GET /v1/portforward", "GET /v1/updater/status", "PUT /v1/updater/status"]
+      auth = "apikey"
+      apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
+volumes:
+  catalog:
+  state:

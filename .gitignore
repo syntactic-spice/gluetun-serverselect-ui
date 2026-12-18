@@ -6,7 +6,7 @@ node_modules/
 web/dist/
 /bin/
 /data/
-/tailscale-state/
+tailscale-state/
 /tailscale-compose/tailscale-state/
 *.log
 coverage/
