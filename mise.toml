@@ -57,22 +57,15 @@ run = "rm -rf bin web/dist"
 [tasks."test:browser"]
 run = "node web/tests/browser.mjs"
 
-[tasks."docker:exit"]
-tools = { "docker-compose" = "2.40.3" }
-description = "Start the Tailscale exit node with a prebuilt ServerSelect image"
-run = "docker-compose --project-directory . -f tailscale-compose/compose.yaml up -d"
-
-[tasks."docker:exit:down"]
-description = "Remove the exit-node stack in dependency order and keep persistent data"
-tools = { "docker-compose" = "2.40.3" }
-run = "docker-compose --project-directory . -f tailscale-compose/compose.yaml down"
-
 [tasks."docker:validate"]
 tools = { "docker-compose" = "2.40.3" }
 env = { GLUETUN_API_KEY = "placeholder" }
 run = [
   "docker-compose --env-file /dev/null -f compose.dev.yaml config --quiet",
-  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null --project-directory . -f tailscale-compose/compose.yaml config --quiet"
+  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode/compose.yaml config --quiet",
+  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode-direct/compose.yaml config --quiet",
+  "docker-compose --env-file /dev/null -f compose-examples/existing-gluetun/compose.gluetun.yaml config --quiet",
+  "docker-compose --env-file /dev/null -f compose-examples/existing-gluetun/compose.serverselect.yaml config --quiet"
 ]
 
 [tasks.release]

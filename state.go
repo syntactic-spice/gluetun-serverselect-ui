@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,6 +106,7 @@ func (a *application) save() error {
 
 func (a *application) persist() {
 	if err := a.save(); err != nil {
+		log.Printf("cannot save state.json: %v", err)
 		a.state.Error = "Cannot save state.json. Check data directory permissions."
 	}
 }

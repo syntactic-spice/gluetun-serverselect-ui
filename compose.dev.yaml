@@ -31,6 +31,7 @@ services:
       - catalog:/gluetun
 
   serverselect:
+    user: "${SERVERSELECT_USER:-65532:65532}"
     build: .
     image: localhost/gluetun-serverselect-ui:local
     restart: unless-stopped

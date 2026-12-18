@@ -1,0 +1,35 @@
+name: gluetun-dashboard
+
+services:
+  serverselect:
+    user: "${SERVERSELECT_USER:-65532:65532}"
+    image: ghcr.io/syntactic-spice/gluetun-serverselect-ui:latest
+    restart: unless-stopped
+    # Comment out ports if using reverse proxy
+    ports:
+      - "${UI_BIND:-0.0.0.0}:8090:8090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GLUETUN_URL: http://gluetun:8000
+      GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
+      AUTH_MODE: ${AUTH_MODE:-basic}
+      UI_PASSWORD: ${UI_PASSWORD:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
+    volumes:
+      - catalog:/gluetun:ro
+      - state:/data
+
+# Match the network and catalog volume created by compose.gluetun.yaml.
+networks:
+  default:
+    external: true
+    name: gluetun-demo_default
+
+volumes:
+  catalog:
+    external: true
+    name: gluetun-demo_catalog
+  state:

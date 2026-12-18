@@ -130,6 +130,28 @@ try {
       .click();
     await page.locator(".place").filter({ hasText: "Brazil" }).waitFor();
   }
+  async function checkReconnect() {
+    const actions = [];
+    const intercept = (route) => {
+      actions.push(route.request().postDataJSON());
+      return route.fulfill({ json: {} });
+    };
+    await page.route("**/api/action", intercept);
+    const dialog = page.getByRole("dialog", { name: "Reconnect VPN?" });
+    await button("Reconnect").click();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(actions, []);
+    await button("Reconnect").click();
+    await Promise.all([
+      page.waitForResponse("**/api/action"),
+      dialog.getByRole("button", { name: "Reconnect" }).click(),
+    ]);
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual(actions, [{ action: "reconnect" }]);
+    await page.unroute("**/api/action", intercept);
+  }
+  await checkReconnect();
   // A failed rollback must not permanently disable server selection.
   const failed = await (await page.request.get(base + "/api/state")).json();
   failed.status.state = "connecting";
@@ -144,6 +166,7 @@ try {
   await page.getByText("Connection unverified", { exact: true }).waitFor();
   await row.waitFor();
   assert.equal(await button("Reconnect").isEnabled(), true);
+  await checkReconnect();
   assert.equal(
     await row.getByRole("button", { name: "Connect", exact: true }).isEnabled(),
     true,

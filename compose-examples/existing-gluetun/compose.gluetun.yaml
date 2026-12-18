@@ -1,3 +1,5 @@
+name: gluetun-demo
+
 services:
   gluetun:
     # Includes Gluetun #3485, which prevents cancelled startup checks from
@@ -13,6 +15,9 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
+    # The demo HTTP service shares Gluetun's network namespace.
+    ports:
+      - "127.0.0.1:8080:8080"
     environment:
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
       VPN_TYPE: ${VPN_TYPE:-wireguard}
@@ -28,49 +33,27 @@ services:
     volumes:
       - catalog:/gluetun
 
-  serverselect:
-    # Use a prebuilt image. Switch the default to GHCR after the first release.
-    image: ${SERVERSELECT_IMAGE:-localhost/gluetun-serverselect-ui:local}
-    restart: unless-stopped
-    depends_on:
-      gluetun:
-        condition: service_started
-    # Comment out ports if using reverse proxy
-    ports:
-      - "${UI_BIND:-0.0.0.0}:8090:8090"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    environment:
-      GLUETUN_URL: http://gluetun:8000
-      GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
-      AUTH_MODE: ${AUTH_MODE:-basic}
-      UI_PASSWORD: ${UI_PASSWORD:-}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
-    volumes:
-      - catalog:/gluetun:ro
-      - state:/data
-
-  tailscale:
-    image: tailscale/tailscale:stable
+  web:
+    image: docker.io/library/busybox:1.37.0
     network_mode: service:gluetun
     depends_on:
       gluetun:
         condition: service_healthy
         restart: true
     restart: unless-stopped
-    environment:
-      TS_HOSTNAME: ${TS_HOSTNAME:-gluetun-exit}
-      TS_AUTHKEY: ${TS_AUTHKEY:?Provide a Tailscale auth key}
-      TS_AUTH_ONCE: "true"
-      TS_STATE_DIR: /var/lib/tailscale
-      TS_USERSPACE: "true"
-      TS_EXTRA_ARGS: --advertise-exit-node --accept-dns=false
-    volumes:
-      - ./tailscale-state:/var/lib/tailscale
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+    configs:
+      - source: homepage
+        target: /www/index.html
 
 configs:
+  homepage:
+    content: |
+      This demo web server shares Gluetun's network.
   control:
     content: |
       [[roles]]
@@ -80,4 +63,3 @@ configs:
       apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
 volumes:
   catalog:
-  state:

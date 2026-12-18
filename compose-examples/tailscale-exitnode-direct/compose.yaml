@@ -1,7 +1,7 @@
-# Linux with /dev/net/tun and Compose 2.27.1+ (network driver_opts).
-# Stop the shared-namespace stack first. If the /28 overlaps another network,
-# set EXIT_NETWORK_PREFIX to three unused private IPv4 octets, e.g. 10.42.99.
-# From the repo root, use --project-directory . to reuse state and credentials.
+# If network cannot be created because the IP pool overlaps an existing network,
+# set EXIT_NETWORK_PREFIX in the .env file to three unused private IPv4 octets, e.g. 10.42.99.
+name: gluetun-tailscale-direct
+
 services:
   gluetun:
     # Includes Gluetun #3485, which prevents cancelled startup checks from
@@ -11,7 +11,7 @@ services:
     devices: [/dev/net/tun:/dev/net/tun]
     networks:
       exit:
-        ipv4_address: ${EXIT_NETWORK_PREFIX:-172.30.247}.2
+        ipv4_address: ${EXIT_NETWORK_PREFIX:-10.203.247}.2
         driver_opts:
           com.docker.network.endpoint.sysctls: net.ipv4.conf.IFNAME.send_redirects=0
     sysctls:
@@ -45,12 +45,12 @@ services:
       - catalog:/gluetun
 
   serverselect:
+    user: "${SERVERSELECT_USER:-65532:65532}"
     # Keep IPAM from assigning Tailscale's .3 while it waits for VPN health.
     networks:
       exit:
-        ipv4_address: ${EXIT_NETWORK_PREFIX:-172.30.247}.4
-    # Use a prebuilt image. Switch the default to GHCR after the first release.
-    image: ${SERVERSELECT_IMAGE:-localhost/gluetun-serverselect-ui:local}
+        ipv4_address: ${EXIT_NETWORK_PREFIX:-10.203.247}.4
+    image: ghcr.io/syntactic-spice/gluetun-serverselect-ui:latest
     restart: unless-stopped
     depends_on:
       gluetun:
@@ -78,12 +78,12 @@ services:
     devices: [/dev/net/tun:/dev/net/tun]
     networks:
       exit:
-        ipv4_address: ${EXIT_NETWORK_PREFIX:-172.30.247}.3
+        ipv4_address: ${EXIT_NETWORK_PREFIX:-10.203.247}.3
         driver_opts:
           com.docker.network.endpoint.sysctls: net.ipv4.conf.IFNAME.accept_redirects=0
     # Keep the peer port unpublished. On rootless Podman, rootlessport
     # can occupy the host UDP socket needed for outbound NAT traversal.
-    dns: ["${EXIT_NETWORK_PREFIX:-172.30.247}.2"]
+    dns: ["${EXIT_NETWORK_PREFIX:-10.203.247}.2"]
     sysctls:
       net.ipv4.ip_forward: "1"
       # Tailscale checks both families. The rule below blocks IPv6 exit traffic.
@@ -110,7 +110,7 @@ services:
         restart: true
     restart: unless-stopped
     environment:
-      VPN_GATEWAY: ${EXIT_NETWORK_PREFIX:-172.30.247}.2
+      VPN_GATEWAY: ${EXIT_NETWORK_PREFIX:-10.203.247}.2
       TS_HOSTNAME: ${TS_HOSTNAME:-gluetun-exit}
       TS_AUTHKEY: ${TS_AUTHKEY:?Provide a Tailscale auth key}
       TS_AUTH_ONCE: "true"
@@ -121,24 +121,24 @@ services:
       TS_TAILSCALED_EXTRA_ARGS: --port=41642
       TS_EXTRA_ARGS: --advertise-exit-node --accept-dns=false --snat-subnet-routes=true
     volumes:
-      - ./tailscale-state:/var/lib/tailscale
+      - tailscale-state:/var/lib/tailscale
 
 networks:
   exit:
     ipam:
       config:
-        - subnet: ${EXIT_NETWORK_PREFIX:-172.30.247}.0/28
+        - subnet: ${EXIT_NETWORK_PREFIX:-10.203.247}.0/28
 
 configs:
   # Tailscale SNATs forwarded packets to .3. Only permit egress on the
   # VPN interface, including when the VPN default route disappears.
   forwarding:
     content: |
-      iptables -I FORWARD -i eth0 -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 ! -o tun0 -j DROP
-      iptables -I FORWARD -i eth0 -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -o tun0 -j ACCEPT
-      iptables -I FORWARD -i tun0 -o eth0 -d ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-      iptables -t nat -A POSTROUTING -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -o tun0 -j MASQUERADE
-      iptables -I INPUT -i eth0 -s ${EXIT_NETWORK_PREFIX:-172.30.247}.3/32 -p tcp --dport 8000 -j DROP
+      iptables -I FORWARD -i eth0 -s ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 ! -o tun0 -j DROP
+      iptables -I FORWARD -i eth0 -s ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 -o tun0 -j ACCEPT
+      iptables -I FORWARD -i tun0 -o eth0 -d ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+      iptables -t nat -A POSTROUTING -s ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 -o tun0 -j MASQUERADE
+      iptables -I INPUT -i eth0 -s ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 -p tcp --dport 8000 -j DROP
   control:
     content: |
       [[roles]]
@@ -147,5 +147,6 @@ configs:
       auth = "apikey"
       apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
 volumes:
+  tailscale-state:
   catalog:
   state:

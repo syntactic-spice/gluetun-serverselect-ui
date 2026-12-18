@@ -285,6 +285,13 @@ function App() {
       description: item.hostname,
     });
   }
+  function confirmReconnect() {
+    select({
+      title: "Reconnect VPN?",
+      description: "Restarting the VPN may interrupt active connections.",
+      action: { action: "reconnect" },
+    });
+  }
   function reset() {
     setLocation(empty);
     setQuery("");
@@ -371,7 +378,9 @@ function App() {
                           description: "The current VPN session will end.",
                           action: { action: "disconnect" },
                         })
-                      : send({ action: recovering ? "reconnect" : "connect" })
+                      : recovering
+                        ? confirmReconnect()
+                        : send({ action: "connect" })
                   }
                 >
                   <Power />
@@ -385,7 +394,7 @@ function App() {
                   <Button
                     disabled={locked}
                     variant="ghost"
-                    onClick={() => send({ action: "reconnect" })}
+                    onClick={confirmReconnect}
                   >
                     <RotateCw />
                     Reconnect
@@ -705,7 +714,9 @@ function App() {
             >
               {selection.action.action === "disconnect"
                 ? "Disconnect"
-                : "Connect"}
+                : selection.action.action === "reconnect"
+                  ? "Reconnect"
+                  : "Connect"}
             </Button>
           </div>
         </Modal>
