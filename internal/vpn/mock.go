@@ -20,8 +20,7 @@ func newMock() *mockTransport {
 	m := &mockTransport{state: "running"}
 	m.cfg.Type = "wireguard"
 	m.cfg.Provider.Name = "windscribe"
-	f := Selection{Region: "Netherlands", City: "Amsterdam", Hostname: "nl-001.windscribe.example"}.filters()
-	m.cfg.Provider.Filters = &f
+	m.cfg.Provider.Selection = &serverSelection{}
 	return m
 }
 
@@ -40,8 +39,8 @@ func (m *mockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
 			return nil, err
 		}
-		if patch.Provider.Filters != nil {
-			m.cfg.Provider.Filters = patch.Provider.Filters
+		if patch.Provider.Selection != nil {
+			m.cfg.Provider.Selection.Filters = patch.Provider.Selection.Filters
 			m.state = "running"
 		}
 		body = "running"
@@ -55,7 +54,10 @@ func (m *mockTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		m.state = l.Status
 		body = l
 	case "GET /v1/publicip/ip":
-		s := m.cfg.Provider.Filters.selection()
+		s := m.cfg.Provider.Selection.selection()
+		if s == (Selection{}) {
+			s.Region, s.City = "Netherlands", "Amsterdam"
+		}
 		ip := publicIP{}
 		if m.state == "running" {
 			ip = publicIP{"203.0.113.42", s.Country, s.Region, s.City}

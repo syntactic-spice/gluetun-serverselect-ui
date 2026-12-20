@@ -122,28 +122,45 @@ func (c *Client) Control(ctx context.Context, action string) error {
 	}
 }
 
+// Recheck the catalog identity before a switch, retry or rollback. Gluetun
+// may have restarted with a different provider since the last dashboard poll.
+type catalogIdentity struct {
+	provider, protocol, transport string
+}
+
+func (id catalogIdentity) read(ctx context.Context, c *Client) (Filters, error) {
+	cfg, err := c.settings(ctx)
+	if err != nil {
+		return Filters{}, err
+	}
+	if id.provider != cfg.Provider.Name || id.protocol != cfg.Type || id.transport != cfg.transport() {
+		return Filters{}, errors.New("Gluetun provider or protocol changed, refresh the server list")
+	}
+	return cfg.Provider.Selection.Filters, nil
+}
+
 // Gluetun restarts automatically on settings changes. A lost PUT response
 // can leave a restart in progress, so reconcile before repeating a write.
-func (c *Client) apply(ctx context.Context, desired filters, running bool, known *filters, timeout time.Duration) error {
+func (c *Client) apply(ctx context.Context, id catalogIdentity, desired Filters, running bool, known *Filters, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if known == nil {
-		cfg, err := c.settings(ctx)
+		current, err := id.read(ctx, c)
 		if err != nil {
 			return fmt.Errorf("reading current filters: %w", err)
 		}
-		known = cfg.Provider.Filters
+		known = &current
 	}
 	if !known.equal(desired) {
 		patch := map[string]any{"provider": map[string]any{"server_selection": desired.normalized()}}
 		if err := c.call(ctx, "vpn/settings", patch, nil); err != nil {
 			return fmt.Errorf("applying server filters: %w", err)
 		}
-		cfg, err := c.settings(ctx)
+		current, err := id.read(ctx, c)
 		if err != nil {
 			return fmt.Errorf("checking server filters: %w", err)
 		}
-		if !cfg.Provider.Filters.equal(desired) {
+		if !current.equal(desired) {
 			return errors.New("Gluetun did not apply the requested server filters")
 		}
 	}
@@ -165,15 +182,16 @@ func rejected(err error) bool {
 	return errors.As(err, &re) && re.method == "PUT" && re.path == "vpn/settings" && re.code >= 400 && re.code < 500
 }
 
-// Switch retries once and restores the original multi-value filters on failure.
+// SwitchFiltered retries once and restores the original multi-value filters on failure.
 // Rollback has its own deadline so that closing the browser cannot abort it.
-func (c *Client) Switch(ctx context.Context, s Selection) error {
-	if s == (Selection{}) {
+func (c *Client) SwitchFiltered(ctx context.Context, target Filters, observed Status, restore bool) error {
+	if target.selection() == (Selection{}) {
 		return errors.New("choose a server or location")
 	}
 	c.mutations.Lock()
 	defer c.mutations.Unlock()
-	before, err := c.settings(ctx)
+	id := catalogIdentity{observed.Provider, observed.Protocol, observed.Transport}
+	previous, err := id.read(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -181,18 +199,22 @@ func (c *Client) Switch(ctx context.Context, s Selection) error {
 	if err != nil {
 		return err
 	}
-	previous, target := *before.Provider.Filters, s.filters()
-	err = c.apply(ctx, target, true, &previous, c.attempt)
+	// An automatic restore must yield to an external configuration change
+	// or disconnect since the dashboard's last successful poll.
+	if restore && (state != "running" || !previous.equal(observed.Filters)) {
+		return errors.New("skipped restore because Gluetun settings or state changed")
+	}
+	err = c.apply(ctx, id, target, true, &previous, c.attempt)
 	if err == nil || rejected(err) {
 		return err
 	}
 	if ctx.Err() == nil {
-		err = c.apply(ctx, target, true, nil, c.attempt)
+		err = c.apply(ctx, id, target, true, nil, c.attempt)
 		if err == nil {
 			return nil
 		}
 	}
-	if rollback := c.apply(context.WithoutCancel(ctx), previous, state != "stopped", nil, 2*c.attempt); rollback != nil {
+	if rollback := c.apply(context.WithoutCancel(ctx), id, previous, state != "stopped", nil, 2*c.attempt); rollback != nil {
 		return fmt.Errorf("switch failed (%w), restoring previous selection failed (%v)", err, rollback)
 	}
 	return fmt.Errorf("switch failed (%w), previous selection restored", err)

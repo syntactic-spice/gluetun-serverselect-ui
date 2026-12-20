@@ -15,7 +15,16 @@ try {
     "Refusing to switch a live VPN",
   );
   const button = (name) => page.getByRole("button", { name, exact: true });
+  async function clearDefaults() {
+    const filters = page.getByRole("button", { name: /^Filters ·/ });
+    if (await filters.count()) {
+      await filters.click();
+      await button("Reset").click();
+      await button("Filters").click();
+    }
+  }
   await page.locator("tbody tr").first().waitFor();
+  await clearDefaults();
   assert.equal(await page.title(), "Gluetun ServerSelect");
   async function checkRandom(expected) {
     const hosts =
@@ -131,7 +140,25 @@ try {
   await row.waitFor();
   await checkRandom();
   await button("All servers").click();
-  await page.getByLabel("region", { exact: false }).selectOption("Netherlands");
+  const region = page.getByRole("button", { name: /^Region / });
+  await region.click();
+  await page.getByLabel("Netherlands", { exact: true }).check();
+  await page.getByLabel("Germany", { exact: true }).check();
+  await button("Done").click();
+  assert.equal(await page.locator("tbody tr").count(), 5);
+  await region.click();
+  await page.getByLabel("Germany", { exact: true }).uncheck();
+  await button("Done").click();
+  const free = page.getByLabel("Free only", { exact: true });
+  await free.check();
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  assert.equal(await page.getByLabel("Tor only").count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: /^Country / }).count(),
+    0,
+  );
+  await free.uncheck();
+  assert.equal(await page.locator("tbody tr").count(), 3);
   await checkRandom();
   await button("Reset").click();
   await page.getByRole("searchbox").fill("no such server");
@@ -183,6 +210,7 @@ try {
   await button("Disconnect").waitFor();
   // A failed rollback must not permanently disable server selection.
   const failed = await (await page.request.get(base + "/api/state")).json();
+  failed.status.filters = {};
   failed.status.state = "connecting";
   failed.status.healthy = false;
   failed.status.ip = "";
@@ -201,6 +229,59 @@ try {
     await row.getByRole("button", { name: "Connect", exact: true }).isEnabled(),
     true,
   );
+  // Emulate a provider with city-only selection. Live settings after a switch
+  // should become defaults on reload, not replace the current browsing session.
+  const cities = ["Amsterdam", "Berlin", "Zurich"].map((city, i) => ({
+    city,
+    country: "",
+    region: "",
+    hostname: "",
+    id: city,
+    free: i < 2,
+  }));
+  failed.status.filters = { cities: ["Amsterdam", "Berlin"], free_only: true };
+  await page.route("**/api/servers", (route) =>
+    route.fulfill({ json: cities }),
+  );
+  await page.reload();
+  await button("Filters · 2").click();
+  await page.locator("tbody tr").first().waitFor();
+  assert.equal(await free.isChecked(), true);
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  assert.equal(
+    await page.getByRole("button", { name: /^Hostname / }).count(),
+    0,
+  );
+  await button("Reset").click();
+  assert.equal(await page.locator("tbody tr").count(), 3);
+  const actions = [];
+  await page.route("**/api/action", (route) => {
+    actions.push(route.request().postDataJSON());
+    failed.status.filters = { cities: ["Zurich"] };
+    failed.status.state = "connected";
+    failed.activeId = "Zurich";
+    return route.fulfill({ json: {} });
+  });
+  await page
+    .locator("tbody tr")
+    .filter({ hasText: "Zurich" })
+    .getByRole("button", { name: "Connect" })
+    .click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Connect" })
+    .click();
+  await page.locator("tbody tr.current").waitFor();
+  assert.deepEqual(actions, [{ action: "switch", id: "Zurich", filters: {} }]);
+  assert.equal(await page.locator("tbody tr").count(), 3);
+  await page.reload();
+  await button("Filters · 1").click();
+  await page.locator("tbody tr.current").waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  await button("Reset").click();
+  assert.equal(await page.locator("tbody tr").count(), 3);
+  await page.unroute("**/api/servers");
+  await page.unroute("**/api/action");
   await page.unroute("**/api/events");
   await page.unroute("**/api/state");
   await page.route("**/api/events", (route) => route.abort());
@@ -222,6 +303,8 @@ try {
   await page.unroute("**/api/events");
   await page.unroute("**/api/state");
   await refreshFromNotice();
+  await page.locator("tbody tr").first().waitFor();
+  await clearDefaults();
   await row.waitFor();
   assert.equal(await button("Refresh page").count(), 0);
   assert.deepEqual(errors, []);

@@ -38,6 +38,11 @@ These are assumed to be two separate compose projects (your gluetun project + se
 * Recommend `gluetun:3.41.4-rc2` or later, since it fixes [this bug](https://github.com/passteque/gluetun/pull/3485)
 * Attach to the same docker network as your Gluetun instance
 * Use a shared volume/mount for the server catalog (`/gluetun` inside your gluetun container)
+* Set optional server filters on Gluetun only. See the [provider settings](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers) for supported values.
+
+ServerSelect opens with Gluetun’s current filters, which can include a specific hostname or city from a previous switch. Use **Reset** to browse the full catalog for the configured provider and protocol. Available filters depend on the catalog. Editing them only changes the list until you select a server. Your filters stay in place while you browse, even after switching.
+
+Anyone with dashboard access can override these defaults, including plan filters such as `FREE_ONLY`. Your VPN account still needs access to the selected server. A failed switch triggers an attempt to restore the previous selection.
 
 |  `.env` file: |
 | :---: |
@@ -71,6 +76,9 @@ TRUSTED_PROXIES=
 VPN_SERVICE_PROVIDER=windscribe
 # VPN_TYPE = wireguard|openvpn
 VPN_TYPE=wireguard
+# Optional Gluetun defaults, e.g. Netherlands,Germany and Amsterdam,Berlin
+SERVER_REGIONS=
+SERVER_CITIES=
 WIREGUARD_PRIVATE_KEY=
 WIREGUARD_PRESHARED_KEY=
 WIREGUARD_ADDRESSES=
@@ -145,6 +153,8 @@ services:
     environment:
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
       VPN_TYPE: ${VPN_TYPE:-wireguard}
+      SERVER_REGIONS: ${SERVER_REGIONS:-}
+      SERVER_CITIES: ${SERVER_CITIES:-}
       WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
       WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
       WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}

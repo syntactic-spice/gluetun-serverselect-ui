@@ -12,7 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +23,8 @@ type Selection struct {
 	Region   string `json:"region"`
 	City     string `json:"city"`
 	Hostname string `json:"hostname"`
+	Name     string `json:"name"`
+	Number   uint16 `json:"number"`
 }
 
 type Status struct {
@@ -37,44 +39,55 @@ type Status struct {
 	Port      int       `json:"port"`
 	Healthy   bool      `json:"healthy"`
 	Selection Selection `json:"selection"`
+	Filters   Filters   `json:"filters"`
+	Transport string    `json:"-"`
 }
 
-// Only these filters are replaced. Do not change subscription restrictions,
-// port forwarding, Secure Core, protocol or any other provider settings.
-type filters struct {
-	Countries []string `json:"countries"`
-	Regions   []string `json:"regions"`
-	Cities    []string `json:"cities"`
-	Hostnames []string `json:"hostnames"`
-	Names     []string `json:"names"`
-	Numbers   []uint16 `json:"numbers"`
+// Filters is the complete allowlist shared with the dashboard. Never add
+// connection settings, transport options or provider credentials here.
+type Filters struct {
+	Countries       []string `json:"countries"`
+	Regions         []string `json:"regions"`
+	Cities          []string `json:"cities"`
+	Hostnames       []string `json:"hostnames"`
+	Names           []string `json:"names"`
+	Numbers         []uint16 `json:"numbers"`
+	ISPs            []string `json:"isps"`
+	Categories      []string `json:"categories"`
+	OwnedOnly       bool     `json:"owned_only"`
+	FreeOnly        bool     `json:"free_only"`
+	PremiumOnly     bool     `json:"premium_only"`
+	StreamOnly      bool     `json:"stream_only"`
+	MultiHopOnly    bool     `json:"multi_hop_only"`
+	PortForwardOnly bool     `json:"port_forward_only"`
+	SecureCoreOnly  bool     `json:"secure_core_only"`
+	TorOnly         bool     `json:"tor_only"`
 }
 
-func list(s string) []string {
-	if s == "" {
-		return []string{}
-	}
-	return []string{s}
-}
-
-func (s Selection) filters() filters {
-	return filters{list(s.Country), list(s.Region), list(s.City), list(s.Hostname), []string{}, []uint16{}}
-}
-
-func single(values []string) string {
+func single[T any](values []T) T {
 	if len(values) == 1 {
 		return values[0]
 	}
-	return ""
+	var zero T
+	return zero
 }
 
-func (f filters) selection() Selection {
-	return Selection{single(f.Countries), single(f.Regions), single(f.Cities), single(f.Hostnames)}
+func (f Filters) selection() Selection {
+	return Selection{
+		Country: single(f.Countries), Region: single(f.Regions), City: single(f.Cities),
+		Hostname: single(f.Hostnames), Name: single(f.Names), Number: single(f.Numbers),
+	}
 }
 
 // Gluetun ignores null slices in a PUT, while [] clears the filter.
 // Restoring a previously unset filter must also explicitly send [].
-func (f filters) normalized() filters {
+func (f Filters) normalized() Filters {
+	if f.ISPs == nil {
+		f.ISPs = []string{}
+	}
+	if f.Categories == nil {
+		f.Categories = []string{}
+	}
 	if f.Countries == nil {
 		f.Countries = []string{}
 	}
@@ -96,18 +109,30 @@ func (f filters) normalized() filters {
 	return f
 }
 
-func (f filters) equal(other filters) bool {
-	return slices.Equal(f.Countries, other.Countries) && slices.Equal(f.Regions, other.Regions) &&
-		slices.Equal(f.Cities, other.Cities) && slices.Equal(f.Hostnames, other.Hostnames) &&
-		slices.Equal(f.Names, other.Names) && slices.Equal(f.Numbers, other.Numbers)
+func (f Filters) equal(other Filters) bool {
+	return reflect.DeepEqual(f.normalized(), other.normalized())
+}
+
+type serverSelection struct {
+	Filters
+	OpenVPN struct {
+		Protocol string `json:"protocol"`
+	} `json:"openvpn"`
 }
 
 type settings struct {
 	Type     string `json:"type"`
 	Provider struct {
-		Name    string   `json:"name"`
-		Filters *filters `json:"server_selection"`
+		Name      string           `json:"name"`
+		Selection *serverSelection `json:"server_selection"`
 	} `json:"provider"`
+}
+
+func (cfg settings) transport() string {
+	if cfg.Type == "openvpn" {
+		return cfg.Provider.Selection.OpenVPN.Protocol
+	}
+	return ""
 }
 
 type loop struct {
@@ -191,7 +216,7 @@ func (c *Client) call(ctx context.Context, path string, body, out any) error {
 func (c *Client) settings(ctx context.Context) (settings, error) {
 	var cfg settings
 	err := c.call(ctx, "vpn/settings", nil, &cfg)
-	if err == nil && (cfg.Provider.Filters == nil || cfg.Provider.Name == "" || cfg.Type == "") {
+	if err == nil && (cfg.Provider.Selection == nil || cfg.Provider.Name == "" || cfg.Type == "") {
 		err = errors.New("incomplete Gluetun VPN settings")
 	}
 	return cfg, err
@@ -215,7 +240,10 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	s := Status{Provider: cfg.Provider.Name, Protocol: cfg.Type, State: "connecting", Selection: cfg.Provider.Filters.selection()}
+	s := Status{
+		Provider: cfg.Provider.Name, Protocol: cfg.Type, Transport: cfg.transport(), State: "connecting",
+		Selection: cfg.Provider.Selection.selection(), Filters: cfg.Provider.Selection.Filters.normalized(),
+	}
 	switch state {
 	case "stopped", "crashed":
 		s.State = "disconnected"

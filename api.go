@@ -11,15 +11,17 @@ import (
 	"time"
 
 	"serverselect/internal/catalog"
+	"serverselect/internal/vpn"
 )
 
 type request struct {
-	Action  string   `json:"action"`
-	ID      string   `json:"id"`
-	IDs     []string `json:"ids"`
-	Country string   `json:"country"`
-	Region  string   `json:"region"`
-	City    string   `json:"city"`
+	Filters vpn.Filters `json:"filters"`
+	Action  string      `json:"action"`
+	ID      string      `json:"id"`
+	IDs     []string    `json:"ids"`
+	Country string      `json:"country"`
+	Region  string      `json:"region"`
+	City    string      `json:"city"`
 }
 
 func (a *application) routes() http.Handler {
@@ -85,7 +87,7 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q request
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	d.DisallowUnknownFields()
 	if d.Decode(&q) != nil || d.Decode(new(any)) != io.EOF {
 		fail(400, "Invalid request")
@@ -126,16 +128,17 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "random":
-		matches := 0
+		count := 0
+		matches := matcher(q.Filters)
 		for _, candidate := range a.servers {
-			if (q.Country == "" || candidate.Country == q.Country) && (q.Region == "" || candidate.Region == q.Region) && (q.City == "" || candidate.City == q.City) {
-				matches++
-				if rand.IntN(matches) == 0 {
+			if matches(candidate) && (q.Country == "" || candidate.Country == q.Country) && (q.Region == "" || candidate.Region == q.Region) && (q.City == "" || candidate.City == q.City) {
+				count++
+				if rand.IntN(count) == 0 {
 					row = candidate
 				}
 			}
 		}
-		if matches == 0 {
+		if count == 0 {
 			fail(400, "No matching servers")
 			return
 		}
@@ -162,7 +165,16 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 		fail(400, "Unknown action")
 		return
 	}
-	a.start(q.Action, row, probes)
+	var target vpn.Filters
+	if row.ID != "" {
+		var ok bool
+		target, ok = selectionFor(a.servers, row, q.Filters)
+		if !ok {
+			fail(400, "Cannot identify this server with the selected filters. Reset the filters or refresh the list.")
+			return
+		}
+	}
+	a.start(q.Action, row, probes, target)
 	w.WriteHeader(http.StatusAccepted)
 	io.WriteString(w, "{}")
 }

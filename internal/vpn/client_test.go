@@ -35,7 +35,7 @@ func TestMockControls(t *testing.T) {
 	if err := c.Control(t.Context(), "unknown"); err == nil {
 		t.Fatal("invalid control accepted")
 	}
-	if err := c.Switch(t.Context(), Selection{}); err == nil {
+	if err := c.SwitchFiltered(t.Context(), Filters{}, Status{Provider: "windscribe", Protocol: "wireguard"}, false); err == nil {
 		t.Fatal("empty selection accepted")
 	}
 }
@@ -50,17 +50,19 @@ func TestSettingsPatchAndStatus(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/vpn/settings":
 			hosts := "null"
+			free := "true"
 			if patched {
 				hosts = `["new.example"]`
+				free = "false"
 			}
-			return response(200, `{"type":"openvpn","provider":{"name":"windscribe","server_selection":{"hostnames":`+hosts+`,"free_only":true}},"openvpn":{"password":"secret"}}`)
+			return response(200, `{"type":"openvpn","provider":{"name":"windscribe","server_selection":{"hostnames":`+hosts+`,"free_only":`+free+`,"openvpn":{"protocol":"tcp","config_file_path":"secret"}}},"openvpn":{"password":"secret"}}`)
 		case "PUT /v1/vpn/settings":
 			data, err := io.ReadAll(r.Body)
 			r.Body.Close()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(data) != `{"provider":{"server_selection":{"countries":[],"regions":[],"cities":[],"hostnames":["new.example"],"names":[],"numbers":[]}}}` {
+			if string(data) != `{"provider":{"server_selection":{"countries":[],"regions":[],"cities":[],"hostnames":["new.example"],"names":[],"numbers":[],"isps":[],"categories":[],"owned_only":false,"free_only":false,"premium_only":false,"stream_only":false,"multi_hop_only":false,"port_forward_only":false,"secure_core_only":false,"tor_only":false}}}` {
 				t.Fatalf("unexpected patch %s", data)
 			}
 			patched = true
@@ -76,15 +78,19 @@ func TestSettingsPatchAndStatus(t *testing.T) {
 			return nil, nil
 		}
 	})
-	if err := c.Switch(t.Context(), Selection{Hostname: "new.example"}); err != nil {
+	before, err := c.Status(t.Context())
+	if err != nil || !before.Filters.FreeOnly || before.Transport != "tcp" {
+		t.Fatalf("initial filters: %+v, %v", before, err)
+	}
+	if err := c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"new.example"}}, before, false); err != nil {
 		t.Fatal(err)
 	}
 	status, err := c.Status(t.Context())
-	if err != nil || !status.Healthy || status.Hostname != "new.example" || status.Port != 2345 || status.City != "London" || status.Protocol != "openvpn" {
+	if err != nil || !status.Healthy || status.Hostname != "new.example" || status.Port != 2345 || status.City != "London" || status.Protocol != "openvpn" || status.Filters.FreeOnly {
 		t.Fatalf("%+v, %v", status, err)
 	}
 	data, _ := json.Marshal(status)
-	if strings.Contains(string(data), "secret") {
+	if strings.Contains(string(data), "secret") || strings.Contains(string(data), "tcp") {
 		t.Fatal("credentials returned")
 	}
 }
@@ -95,8 +101,13 @@ func TestRetryRollback(t *testing.T) {
 			c := New("", "", true)
 			mock := c.http.Transport.(*mockTransport)
 			mock.state = state
-			initial := filters{Countries: []string{"UK", "Germany"}, Numbers: []uint16{1, 2}}
-			mock.cfg.Provider.Filters = &initial
+			initial := Filters{
+				Countries: []string{"UK", "Germany"}, Numbers: []uint16{1, 2},
+				ISPs: []string{"Example ISP", "Other ISP"}, Categories: []string{"Special", "More"},
+				Hostnames: []string{"one.example", "two.example"}, Names: []string{"One", "Two"},
+				FreeOnly: true, OwnedOnly: true, StreamOnly: true, MultiHopOnly: true, TorOnly: true,
+			}
+			mock.cfg.Provider.Selection.Filters = initial
 			writes := 0
 			c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/v1/vpn/settings" && r.Method == "PUT" {
@@ -108,9 +119,9 @@ func TestRetryRollback(t *testing.T) {
 				return mock.RoundTrip(r)
 			})
 			c.attempt, c.poll = 40*time.Millisecond, time.Millisecond
-			err := c.Switch(t.Context(), Selection{City: "Paris"})
-			if err == nil || !strings.Contains(err.Error(), "public IP") || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || !mock.cfg.Provider.Filters.equal(initial) || mock.state != state {
-				t.Fatalf("rollback: %v, %d writes, %s, %+v", err, writes, mock.state, *mock.cfg.Provider.Filters)
+			err := c.SwitchFiltered(t.Context(), Filters{Cities: []string{"Paris"}, PremiumOnly: true, SecureCoreOnly: true, PortForwardOnly: true}, Status{Provider: "windscribe", Protocol: "wireguard"}, false)
+			if err == nil || !strings.Contains(err.Error(), "public IP") || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || !mock.cfg.Provider.Selection.equal(initial) || mock.state != state {
+				t.Fatalf("rollback: %v, %d writes, %s, %+v", err, writes, mock.state, mock.cfg.Provider.Selection.Filters)
 			}
 		})
 	}
@@ -144,7 +155,7 @@ func TestValidationErrorLeavesOriginalSelection(t *testing.T) {
 		}
 		return mock.RoundTrip(r)
 	})
-	err := c.Switch(t.Context(), Selection{Region: "missing"})
+	err := c.SwitchFiltered(t.Context(), Filters{Regions: []string{"missing"}}, Status{Provider: "windscribe", Protocol: "wireguard"}, false)
 	if err == nil || strings.Contains(err.Error(), "secret") || calls != 1 {
 		t.Fatalf("expected one rejected patch, got %d attempts and %v", calls, err)
 	}
@@ -201,7 +212,7 @@ func TestRetryDoesNotInterruptStartup(t *testing.T) {
 			}
 			return mock.RoundTrip(r)
 		})
-		if err := c.Switch(t.Context(), Selection{Hostname: "new.example"}); err != nil || writes != 1 {
+		if err := c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"new.example"}}, Status{Provider: "windscribe", Protocol: "wireguard"}, false); err != nil || writes != 1 {
 			t.Fatalf("lost=%v: %d settings writes, %v", lost, writes, err)
 		}
 	}
@@ -223,7 +234,7 @@ func TestRetryUnappliedWrite(t *testing.T) {
 		}
 		return mock.RoundTrip(r)
 	})
-	if err := c.Switch(t.Context(), Selection{Hostname: "new.example"}); err != nil || writes != 2 {
+	if err := c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"new.example"}}, Status{Provider: "windscribe", Protocol: "wireguard"}, false); err != nil || writes != 2 {
 		t.Fatalf("%d writes, %v", writes, err)
 	}
 }
@@ -233,7 +244,7 @@ func TestRollbackRecoversStoppedVPN(t *testing.T) {
 		c := New("", "", true)
 		c.attempt, c.poll = 40*time.Millisecond, time.Millisecond
 		mock := c.http.Transport.(*mockTransport)
-		previous := mock.cfg.Provider.Filters.selection()
+		previous := mock.cfg.Provider.Selection.selection()
 		writes, starts, stopped := 0, 0, 0
 		c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 			switch r.Method + " " + r.URL.Path {
@@ -258,9 +269,78 @@ func TestRollbackRecoversStoppedVPN(t *testing.T) {
 			}
 			return mock.RoundTrip(r)
 		})
-		err := c.Switch(t.Context(), Selection{Hostname: "unreachable.example"})
-		if err == nil || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || mock.cfg.Provider.Filters.selection() != previous || (persistent && starts != 1) || (!persistent && starts != 0) {
+		err := c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"unreachable.example"}}, Status{Provider: "windscribe", Protocol: "wireguard"}, false)
+		if err == nil || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || mock.cfg.Provider.Selection.selection() != previous || (persistent && starts != 1) || (!persistent && starts != 0) {
 			t.Fatalf("persistent=%t writes=%d starts=%d err=%v", persistent, writes, starts, err)
+		}
+	}
+}
+
+func TestSwitchRefusesStaleCatalog(t *testing.T) {
+	c := New("", "", true)
+	mock := c.http.Transport.(*mockTransport)
+	mock.cfg.Type = "openvpn"
+	mock.cfg.Provider.Selection.OpenVPN.Protocol = "tcp"
+	for _, id := range []catalogIdentity{
+		{"other", "openvpn", "tcp"}, {"windscribe", "wireguard", ""}, {"windscribe", "openvpn", "udp"},
+	} {
+		err := c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"new.example"}}, Status{Provider: id.provider, Protocol: id.protocol, Transport: id.transport}, false)
+		if err == nil || !mock.cfg.Provider.Selection.equal(Filters{}) {
+			t.Fatalf("stale catalog %+v accepted: %v", id, err)
+		}
+	}
+}
+
+func TestSwitchCityThenClear(t *testing.T) {
+	c := New("", "", true)
+	for _, target := range []Filters{
+		{Cities: []string{"Berlin"}, StreamOnly: true},
+		{Names: []string{"Amsterdam 1"}, Numbers: []uint16{42}, Categories: []string{"A", "B"}, ISPs: []string{"Example"}},
+	} {
+		if err := c.SwitchFiltered(t.Context(), target, Status{Provider: "windscribe", Protocol: "wireguard"}, false); err != nil {
+			t.Fatal(err)
+		}
+		status, err := c.Status(t.Context())
+		if err != nil || !status.Filters.equal(target) || status.Selection != target.selection() {
+			t.Fatalf("wrong filters after switch: %+v, %v", status, err)
+		}
+	}
+}
+
+func TestSwitchNeverRollsBackIntoNewProvider(t *testing.T) {
+	c := New("", "", true)
+	mock := c.http.Transport.(*mockTransport)
+	writes := 0
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "PUT" {
+			writes++
+			mock.cfg.Provider.Name = "other"
+			return response(502, "")
+		}
+		return mock.RoundTrip(r)
+	})
+	err := c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"new.example"}}, Status{Provider: "windscribe", Protocol: "wireguard"}, false)
+	if err == nil || !strings.Contains(err.Error(), "provider or protocol changed") || writes != 1 {
+		t.Fatalf("expected no retry or rollback writes to new provider, got %d writes, %v", writes, err)
+	}
+}
+
+func TestRestoreYieldsToNewDefaultsAndDisconnect(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		c := New("", "", true)
+		before, err := c.Status(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mock := c.http.Transport.(*mockTransport)
+		if stopped {
+			mock.state = "stopped"
+		} else {
+			mock.cfg.Provider.Selection.FreeOnly = true
+		}
+		err = c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"saved.example"}}, before, true)
+		if err == nil || len(mock.cfg.Provider.Selection.Hostnames) != 0 || (stopped && mock.state != "stopped") {
+			t.Fatalf("overrode live state: %v", err)
 		}
 	}
 }

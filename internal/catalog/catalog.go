@@ -22,9 +22,9 @@ import (
 	"time"
 )
 
-// Extracted from https://github.com/qdm12/gluetun-servers/tree/d0e152239e9a28a1456e07f1fde09c8dfab8e7d9/pkg/servers
-// Only vpn, country, region, city, hostname and ips are retained. The MIT
-// license is included in both the compressed archive and LICENSE.servers.
+// Extracted from https://github.com/qdm12/gluetun/blob/v3.41.4-rc2/internal/storage/servers.json
+// Only protocol, selection metadata and IPs are retained. The MIT license
+// is included in both the compressed archive and LICENSE.servers.
 //
 //go:embed servers.zip
 var bundled []byte
@@ -33,27 +33,44 @@ var bundled []byte
 var sample []byte
 
 type Server struct {
-	ID       string `json:"id"`
-	Country  string `json:"country"`
-	Region   string `json:"region"`
-	City     string `json:"city"`
-	Hostname string `json:"hostname"`
-	addr     netip.Addr
-	mockMS   int
+	ID          string   `json:"id"`
+	Country     string   `json:"country"`
+	Region      string   `json:"region"`
+	City        string   `json:"city"`
+	Hostname    string   `json:"hostname"`
+	Name        string   `json:"name,omitempty"`
+	Number      uint16   `json:"number,omitempty"`
+	ISP         string   `json:"isp,omitempty"`
+	Categories  []string `json:"categories,omitempty"`
+	Free        bool     `json:"free,omitempty"`
+	Owned       bool     `json:"owned,omitempty"`
+	Stream      bool     `json:"stream,omitempty"`
+	PortForward bool     `json:"port_forward,omitempty"`
+	SecureCore  bool     `json:"secure_core,omitempty"`
+	Tor         bool     `json:"tor,omitempty"`
+	MultiHop    bool     `json:"multihop,omitempty"`
+	Premium     bool     `json:"premium,omitempty"`
+	Dedicated   bool     `json:"dedicated,omitempty"`
+	addr        netip.Addr
+	mockMS      int
 }
 
 type list struct {
 	Servers []struct {
-		VPN, Country, Region, City, Hostname string
-		IPs                                  []string
-		MockMS                               int
+		Server
+		VPN        string
+		TCP, UDP   bool
+		ServerName string `json:"server_name"`
+		IPs        []string
+		MockMS     int
+		key        string
 	}
 }
 
 // Load prefers per-provider files to the older combined database. A missing
 // provider falls back to bundled data. Corrupt local files surface an error
 // so a caller can keep its last good snapshot rather than silently replacing it.
-func Load(path, provider, protocol string, mock bool) ([]Server, string, error) {
+func Load(path, provider, protocol string, mock bool, transport ...string) ([]Server, string, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	protocol = strings.ToLower(strings.TrimSpace(protocol))
 	if provider == "pia" {
@@ -61,6 +78,16 @@ func Load(path, provider, protocol string, mock bool) ([]Server, string, error) 
 	}
 	if provider == "" || strings.ContainsAny(provider, "/\\") || protocol == "" {
 		return nil, "", errors.New("VPN provider and protocol are required")
+	}
+	if provider == "custom" {
+		return []Server{}, "None", nil
+	}
+	network := ""
+	if protocol == "openvpn" && len(transport) > 0 {
+		network = strings.ToLower(transport[0])
+		if network != "" && network != "tcp" && network != "udp" {
+			return nil, "", errors.New("invalid OpenVPN transport")
+		}
 	}
 	data, source, err := read(path, provider, mock)
 	if err != nil {
@@ -70,19 +97,46 @@ func Load(path, provider, protocol string, mock bool) ([]Server, string, error) 
 	if err := json.Unmarshal(data, &group); err != nil {
 		return nil, source, fmt.Errorf("invalid %s catalog: %w", source, err)
 	}
-	unique := make(map[string]Server)
-	for _, entry := range group.Servers {
-		if !strings.EqualFold(entry.VPN, protocol) || entry.Hostname == "" {
+	// Preserve existing favorites when the location and hostname already
+	// identify a server. Some providers share both between named servers
+	// with different features, so distinguish those before deduplication.
+	type identity struct {
+		name   string
+		number uint16
+	}
+	first := make(map[string]identity)
+	shared := make(map[string]bool)
+	for i := range group.Servers {
+		entry := &group.Servers[i]
+		if !strings.EqualFold(entry.VPN, protocol) || (entry.Hostname == "" && entry.City == "") ||
+			(network == "tcp" && !entry.TCP) || (network == "udp" && !entry.UDP) {
 			continue
 		}
-		// Multiple endpoint IPs can represent a single selectable hostname.
+		entry.Name = entry.ServerName
 		key := strings.Join([]string{provider, protocol, entry.Country, entry.Region, entry.City, entry.Hostname}, "\x00")
+		id := identity{entry.Name, entry.Number}
+		if previous, ok := first[key]; ok && previous != id {
+			shared[key] = true
+		}
+		first[key] = id
+		entry.key = key
+	}
+	unique := make(map[string]Server)
+	for _, entry := range group.Servers {
+		key := entry.key
+		if key == "" {
+			continue
+		}
+		if shared[key] {
+			key += fmt.Sprintf("\x00%s\x00%d", entry.Name, entry.Number)
+		}
 		sum := sha256.Sum256([]byte(key))
 		id := fmt.Sprintf("%x", sum[:12])
 		if prev, ok := unique[id]; ok && prev.addr.IsValid() {
 			continue
 		}
-		server := Server{ID: id, Country: entry.Country, Region: entry.Region, City: entry.City, Hostname: entry.Hostname}
+		server := entry.Server
+		server.ID = id
 		if mock {
 			server.mockMS = entry.MockMS
 		} else {
@@ -113,7 +167,13 @@ func Load(path, provider, protocol string, mock bool) ([]Server, string, error) 
 		if a.City != b.City {
 			return a.City < b.City
 		}
-		return a.Hostname < b.Hostname
+		if a.Hostname != b.Hostname {
+			return a.Hostname < b.Hostname
+		}
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Number < b.Number
 	})
 	return servers, source, nil
 }

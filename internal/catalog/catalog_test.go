@@ -136,3 +136,61 @@ func TestLocalAddressesBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestTransportAndSharedHostnames(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "example.json")
+	data := `{"servers":[
+		{"vpn":"openvpn","udp":true,"hostname":"shared","server_name":"B","number":2,"premium":true,"owned":true,"port_forward":true,"stream":true,"dedicated":true},
+		{"vpn":"openvpn","udp":true,"hostname":"shared","server_name":"A","number":1,"isp":"Atlas","categories":["test"],"free":true,"secure_core":true,"tor":true,"multihop":true,"wgpubkey":"secret","ips":["1.1.1.1"]},
+		{"vpn":"openvpn","tcp":true,"hostname":"other"},
+		{"vpn":"openvpn","udp":true,"id":"forged","server_name":"unselectable"},
+		{"vpn":"wireguard","hostname":"wrong"}
+	]}`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := Load(path, "example", "openvpn", false, "udp")
+	if err != nil || len(rows) != 2 || rows[0].ID == rows[1].ID {
+		t.Fatalf("UDP: %+v %v", rows, err)
+	}
+	a, b := rows[0], rows[1]
+	if a.Name != "A" || a.Number != 1 || a.ISP != "Atlas" || len(a.Categories) != 1 || a.Categories[0] != "test" || !a.Free || !a.SecureCore || !a.Tor || !a.MultiHop {
+		t.Fatalf("missing metadata: %+v", a)
+	}
+	if b.Name != "B" || b.Number != 2 || !b.Premium || !b.Owned || !b.Stream || !b.PortForward || !b.Dedicated {
+		t.Fatalf("missing metadata: %+v", b)
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil || bytes.Contains(encoded, []byte("secret")) || bytes.Contains(encoded, []byte("1.1.1.1")) {
+		t.Fatalf("unsafe server response: %s %v", encoded, err)
+	}
+	tcp, _, err := Load(path, "example", "openvpn", false, "TCP")
+	if err != nil || len(tcp) != 1 || tcp[0].Hostname != "other" {
+		t.Fatalf("TCP: %+v %v", tcp, err)
+	}
+}
+
+func TestBundledSelectionMetadata(t *testing.T) {
+	rows, _, err := Load("", "protonvpn", "wireguard", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFree := false
+	for _, row := range rows {
+		if row.Free && row.Name != "" {
+			foundFree = true
+			break
+		}
+	}
+	if !foundFree {
+		t.Fatal("no named ProtonVPN free servers in bundled catalog")
+	}
+	rows, _, err = Load("", "perfect privacy", "openvpn", false)
+	if err != nil || len(rows) == 0 || rows[0].Hostname != "" || rows[0].City == "" {
+		t.Fatalf("city-only servers: %+v %v", rows, err)
+	}
+	rows, _, err = Load("", "custom", "wireguard", false)
+	if err != nil || rows == nil || len(rows) != 0 {
+		t.Fatalf("custom provider: %+v %v", rows, err)
+	}
+}

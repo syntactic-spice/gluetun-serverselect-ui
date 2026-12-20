@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity,
@@ -23,14 +23,19 @@ import {
   SlidersHorizontal,
   Star,
   Sun,
-  X,
   Zap,
 } from "lucide-react";
 import countries from "i18n-iso-countries";
 import en from "i18n-iso-countries/langs/en.json";
 import { Button } from "./components/ui/button";
+import { Modal } from "./Modal";
+import { ServerFilters } from "./ServerFilters";
 import { Landscape } from "./Landscape";
 import {
+  activeCount,
+  changesSelection,
+  serverTitle,
+  type Filters,
   elapsed,
   fastest,
   filterServers,
@@ -64,7 +69,7 @@ function Flag({ location }: { location: Location }) {
     <Earth className="flag" />
   );
 }
-const empty = { country: "", region: "", city: "" };
+
 function places(s: Location) {
   return [...new Set([s.country, s.region, s.city].filter(Boolean))];
 }
@@ -81,45 +86,6 @@ function Uptime({ since }: { since: string }) {
     return () => clearInterval(timer);
   }, []);
   return <>{elapsed(since, now)}</>;
-}
-function Modal({
-  title,
-  children,
-  close,
-}: {
-  title: string;
-  children: ReactNode;
-  close: () => void;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-  }, []);
-  return (
-    <dialog
-      ref={ref}
-      onCancel={close}
-      aria-label={title}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close();
-      }}
-    >
-      <div className="p-5">
-        <div className="flex justify-between items-center mb-4">
-          <h2>{title}</h2>
-          <Button
-            size="icon"
-            variant="ghost"
-            onClick={close}
-            aria-label="Close"
-          >
-            <X />
-          </Button>
-        </div>
-        {children}
-      </div>
-    </dialog>
-  );
 }
 const pageSize = 20;
 const progress: Record<string, string> = {
@@ -152,12 +118,24 @@ function OfflineNotice({ initial = false }: { initial?: boolean }) {
   );
 }
 function App() {
-  const { state, servers, error, catalogError, offline, pending, send, clear } =
-    useDashboard();
+  const {
+    state,
+    session,
+    servers,
+    error,
+    catalogError,
+    offline,
+    pending,
+    send,
+    clear,
+  } = useDashboard();
   const [light, setLight] = useState(localStorage.getItem("theme") === "light");
   const [tab, setTab] = useState<Filter>("All");
   const [query, setQuery] = useState("");
-  const [location, setLocation] = useState(empty);
+  // Capture defaults once. Polls and switches can change Gluetun's selected
+  // hostname or city without changing the list the user is browsing.
+  const [defaultsFor, setDefaultsFor] = useState("");
+  const [criteria, setCriteria] = useState<Filters>({});
   const [filters, setFilters] = useState(false);
   const [sort, setSort] = useState<Sort | null>(null);
   const [asc, setAsc] = useState(true);
@@ -172,7 +150,18 @@ function App() {
     document.documentElement.dataset.theme = light ? "light" : "dark";
     localStorage.setItem("theme", light ? "light" : "dark");
   }, [light]);
-  useEffect(() => setPage(0), [tab, query, location, sort, asc]);
+  useEffect(() => setPage(0), [tab, query, criteria, sort, asc]);
+  if (
+    state?.status.provider &&
+    state.status.protocol &&
+    defaultsFor !== session
+  ) {
+    setDefaultsFor(session);
+    setCriteria(state.status.filters ?? {});
+    setQuery("");
+    setTab("All");
+    select(undefined);
+  }
   const theme = light ? "dark" : "light";
   const header = (
     <header>
@@ -230,7 +219,7 @@ function App() {
   const recovering =
     !unknown && s.state === "connecting" && !!state.error && !busy && !pending;
   const locked = (waiting && !recovering) || unknown;
-  const rows = filterServers(servers, state, tab, query, location, sort, asc);
+  const rows = filterServers(servers, state, tab, query, criteria, sort, asc);
   const best = fastest(rows, latency);
   const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1),
     index = Math.min(page, last);
@@ -280,9 +269,9 @@ function App() {
   }
   function choose(item: Server) {
     select({
-      action: { action: "switch", id: item.id },
+      action: { action: "switch", id: item.id, filters: criteria },
       title: "Connect to " + (label(item) || item.hostname) + "?",
-      description: item.hostname,
+      description: serverTitle(item) || "Choose a server in this city.",
     });
   }
   function confirmReconnect() {
@@ -293,11 +282,11 @@ function App() {
     });
   }
   function reset() {
-    setLocation(empty);
+    setCriteria({});
     setQuery("");
     setTab("All");
   }
-  const activeFilters = Object.values(location).filter(Boolean).length;
+  const activeFilters = activeCount(criteria);
   const notice = error || catalogError || state.error;
   const provider = s.provider?.replace(/^./, (c) => c.toUpperCase());
   const protocol = /wireguard/i.test(s.protocol)
@@ -445,7 +434,7 @@ function App() {
                 size="sm"
                 title="Refresh server list"
                 aria-label="Refresh server list"
-                disabled={locked}
+                disabled={locked || s.provider === "custom"}
                 onClick={() => send({ action: "refresh" })}
               >
                 <RefreshCw />
@@ -497,56 +486,22 @@ function App() {
             <Button
               variant="outline"
               className={filters || activeFilters ? "text-accent" : ""}
-              aria-expanded={filters}
+              disabled={s.provider === "custom"}
+              aria-expanded={filters && s.provider !== "custom"}
               onClick={() => setFilters(!filters)}
             >
               <SlidersHorizontal />
               Filters{activeFilters ? " · " + activeFilters : ""}
             </Button>
           </div>
-          {filters && (
+          {filters && s.provider !== "custom" && (
             <div className="filters">
-              {(["country", "region", "city"] as const).map((key, i) => {
-                const values = [
-                  ...new Set(
-                    servers
-                      .filter(
-                        (r) =>
-                          (i === 0 ||
-                            !location.country ||
-                            r.country === location.country) &&
-                          (i < 2 ||
-                            !location.region ||
-                            r.region === location.region),
-                      )
-                      .map((s) => s[key])
-                      .filter(Boolean),
-                  ),
-                ].sort();
-                return (
-                  values.length > 0 && (
-                    <label key={key}>
-                      {key}
-                      <select
-                        value={location[key]}
-                        onChange={(e) =>
-                          setLocation({
-                            ...location,
-                            ...(i < 2 ? { city: "" } : {}),
-                            ...(i === 0 ? { region: "" } : {}),
-                            [key]: e.target.value,
-                          })
-                        }
-                      >
-                        <option value="">Any</option>
-                        {values.map((v) => (
-                          <option key={v}>{v}</option>
-                        ))}
-                      </select>
-                    </label>
-                  )
-                );
-              })}
+              <ServerFilters
+                key={defaultsFor}
+                servers={servers}
+                value={criteria}
+                onChange={setCriteria}
+              />
               <Button size="sm" variant="ghost" onClick={reset}>
                 Reset
               </Button>
@@ -594,10 +549,9 @@ function App() {
               <tbody>
                 {shown.map((r) => {
                   const favorite = favorites.includes(r.id),
-                    current =
-                      connected && !!r.hostname && s.hostname === r.hostname;
+                    current = connected && state.activeId === r.id;
                   const ms = latency[r.id],
-                    title = r.hostname || label(r);
+                    title = serverTitle(r) || label(r);
                   return (
                     <tr key={r.id} className={current ? "current" : ""}>
                       <td>
@@ -623,11 +577,15 @@ function App() {
                             <div className="small">
                               {places(r).slice(1).join(" · ")}
                             </div>
-                            <div className="mobile-host host">{r.hostname}</div>
+                            <div className="mobile-host host">
+                              {serverTitle(r)}
+                            </div>
                           </div>
                         </div>
                       </td>
-                      <td className="host desktop-host">{r.hostname || "—"}</td>
+                      <td className="host desktop-host">
+                        {serverTitle(r) || "—"}
+                      </td>
                       <td>
                         <button
                           className="ms"
@@ -652,7 +610,13 @@ function App() {
                         </button>
                       </td>
                       <td>
-                        {current ? (
+                        {current &&
+                        !changesSelection(
+                          servers,
+                          r,
+                          criteria,
+                          s.filters ?? {},
+                        ) ? (
                           <span className="good active-label">
                             <i />
                             Active
@@ -665,7 +629,7 @@ function App() {
                             disabled={locked}
                             onClick={() => choose(r)}
                           >
-                            Connect
+                            {current ? "Apply" : "Connect"}
                           </Button>
                         )}
                       </td>
@@ -674,21 +638,27 @@ function App() {
                 })}
               </tbody>
             </table>
-            {!rows.length && (
+            {!rows.length && s.provider === "custom" ? (
               <div className="empty">
-                <p>
-                  {servers.length
-                    ? "No servers match these filters."
-                    : "No servers available."}
-                </p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={servers.length ? reset : clear}
-                >
-                  {servers.length ? "Clear filters" : "Retry"}
-                </Button>
+                Custom VPN configurations have no server catalog.
               </div>
+            ) : (
+              !rows.length && (
+                <div className="empty">
+                  <p>
+                    {servers.length
+                      ? "No servers match these filters."
+                      : "No servers available."}
+                  </p>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={servers.length ? reset : clear}
+                  >
+                    {servers.length ? "Clear filters" : "Retry"}
+                  </Button>
+                </div>
+              )
             )}
             {pager("below")}
           </div>

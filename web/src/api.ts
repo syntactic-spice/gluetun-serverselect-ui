@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { normalize, type Server, type State } from "./model";
+import { normalize, type Filters, type Server, type State } from "./model";
 export type Action =
-  | { action: "switch" | "favorite"; id: string }
+  | { action: "switch"; id: string; filters: Filters }
+  | { action: "favorite"; id: string }
   | { action: "connect" | "disconnect" | "reconnect" | "refresh" }
   | { action: "probe"; ids: string[] };
 
@@ -25,7 +26,10 @@ async function request<T>(path: string, action?: Action): Promise<T> {
 }
 export function useDashboard() {
   const [state, setState] = useState<State>();
-  const [servers, setServers] = useState<Server[]>([]);
+  const [catalog, setCatalog] = useState<{
+    session: string;
+    rows: Server[];
+  }>();
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState("");
   const [catalogError, setCatalogError] = useState("");
@@ -59,13 +63,15 @@ export function useDashboard() {
   }, []);
   const refreshing = state?.busy?.toLowerCase().includes("refresh");
   const provider = state?.status.provider;
+  const protocol = state?.status.protocol;
+  const session = [provider, protocol, state?.catalogSession].join("/");
   useEffect(() => {
-    if (provider === undefined || refreshing) return;
+    if (!provider || !protocol || refreshing) return;
     let live = true;
     request<Server[]>("servers")
       .then((rows) => {
         if (live) {
-          setServers(rows ?? []);
+          setCatalog({ session, rows: rows ?? [] });
           setCatalogError("");
         }
       })
@@ -78,7 +84,9 @@ export function useDashboard() {
   }, [
     provider,
     state?.source,
-    state?.status.protocol,
+    state?.catalogRevision,
+    session,
+    protocol,
     state?.status.state,
     refreshing,
     version,
@@ -100,7 +108,8 @@ export function useDashboard() {
   }
   return {
     state,
-    servers,
+    session,
+    servers: catalog?.session === session ? catalog.rows : [],
     offline,
     error,
     catalogError,

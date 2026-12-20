@@ -32,18 +32,21 @@ type saved struct {
 
 type dashboard struct {
 	saved
-	Status vpn.Status `json:"status"`
-	Since  string     `json:"since"`
-	Busy   string     `json:"busy"`
-	Error  string     `json:"error"`
-	Source string     `json:"source"`
-	Mock   bool       `json:"mock"`
-	Auth   string     `json:"auth"`
+	ActiveID        string     `json:"activeId"`
+	CatalogSession  uint64     `json:"catalogSession"`
+	CatalogRevision uint64     `json:"catalogRevision"`
+	Status          vpn.Status `json:"status"`
+	Since           string     `json:"since"`
+	Busy            string     `json:"busy"`
+	Error           string     `json:"error"`
+	Source          string     `json:"source"`
+	Mock            bool       `json:"mock"`
+	Auth            string     `json:"auth"`
 }
 
 type controller interface {
 	Status(context.Context) (vpn.Status, error)
-	Switch(context.Context, vpn.Selection) error
+	SwitchFiltered(context.Context, vpn.Filters, vpn.Status, bool) error
 	Control(context.Context, string) error
 }
 
@@ -163,55 +166,66 @@ func (a *application) syncStatus(ctx context.Context) {
 		a.pollError = err.Error()
 		s.Status.Healthy = false
 		s.Status.State = "unknown"
+		s.ActiveID = ""
 		s.Status.IP = ""
 		s.Status.Port = 0
 		s.Since = ""
 		return
 	}
 	a.pollError = ""
-	changed := s.Status.Provider != status.Provider || s.Status.Protocol != status.Protocol
+	changed := s.Status.Provider != status.Provider || s.Status.Protocol != status.Protocol || s.Status.Transport != status.Transport
 	if changed {
+		s.CatalogSession++
+		a.restored = false
 		a.lastLoad = time.Time{}
 		a.servers = []catalog.Server{}
 		s.Source = ""
 	}
 	if changed || time.Since(a.lastLoad) > time.Minute {
-		rows, source, e := catalog.Load(a.path, status.Provider, status.Protocol, s.Mock)
+		rows, source, e := catalog.Load(a.path, status.Provider, status.Protocol, s.Mock, status.Transport)
 		if e != nil {
 			a.pollError = fmt.Sprintf("Server list unavailable: %v", e)
 		} else {
+			s.CatalogRevision++
 			a.servers, s.Source, a.lastLoad = rows, source, time.Now()
 		}
 	}
+	if s.Mock && status.State == "connected" && len(status.Filters.Hostnames) == 0 {
+		status.Hostname = "nl-001.windscribe.example"
+	}
 	if status.State != "connected" {
 		s.Since = ""
-	} else if s.Since == "" || s.Status.IP != status.IP || s.Status.Hostname != status.Hostname {
+	} else if s.Since == "" || s.Status.IP != status.IP || s.Status.Hostname != status.Hostname || s.Status.Selection != status.Selection {
 		s.Since = now()
 	}
 	if status.State != s.Status.State {
 		a.record("VPN " + status.State)
 		a.persist()
 	}
-	// Public-IP providers can omit the city and region. Use the selected
-	// catalog entry only when geolocation is entirely unavailable.
-	if status.Hostname != "" && status.Country == "" && status.Region == "" && status.City == "" {
-		for _, row := range a.servers {
-			if row.Hostname == status.Hostname {
+	s.ActiveID = ""
+	if status.State == "connected" {
+		current := status.Filters
+		if s.Mock && len(current.Hostnames) == 0 {
+			current.Hostnames = []string{status.Hostname}
+		}
+		if row, ok := uniqueMatch(a.servers, current); ok {
+			s.ActiveID = row.ID
+			if s.Mock || (status.Country == "" && status.Region == "" && status.City == "") {
 				status.Country, status.Region, status.City = row.Country, row.Region, row.City
-				break
 			}
 		}
 	}
 	s.Status = status
-	// Reapply a saved target once on startup or after Gluetun resets its
-	// settings. Never turn on a deliberately stopped VPN in the background.
-	if s.Last != "" && status.State == "connected" && len(a.servers) > 0 {
-		row, ok := a.lookup(s.Last)
-		if ok && status.Selection.Hostname == row.Hostname {
+	// An automatic restore may narrow Gluetun's current defaults but only an
+	// explicit switch should override a conflicting location or plan.
+	if s.Last != "" && status.State == "connected" {
+		if s.ActiveID == s.Last {
 			a.restored = false
-		} else if ok && !a.restored {
-			a.restored = true
-			a.start("restore", row, nil)
+		} else if row, ok := a.lookup(s.Last); ok && !a.restored {
+			if target, ok := selectionFor(a.servers, row, status.Filters); ok {
+				a.restored = true
+				a.start("restore", row, nil, target)
+			}
 		}
 	}
 }
@@ -225,7 +239,8 @@ func (a *application) lookup(id string) (catalog.Server, bool) {
 	return catalog.Server{}, false
 }
 
-func (a *application) start(action string, row catalog.Server, probes []catalog.Server) {
+func (a *application) start(action string, row catalog.Server, probes []catalog.Server, target vpn.Filters) {
+	status := a.state.Status
 	a.state.Busy = action
 	a.state.Error = ""
 	a.notify()
@@ -236,13 +251,7 @@ func (a *application) start(action string, row catalog.Server, probes []catalog.
 		var results map[string]int
 		switch action {
 		case "switch", "restore", "random":
-			target := vpn.Selection{Hostname: row.Hostname}
-			if a.state.Mock {
-				target.Country = row.Country
-				target.Region = row.Region
-				target.City = row.City
-			}
-			err = a.client.Switch(ctx, target)
+			err = a.client.SwitchFiltered(ctx, target, status, action == "restore")
 		case "probe":
 			results = catalog.Probe(ctx, probes, a.concurrency)
 		default:
@@ -263,7 +272,13 @@ func (a *application) start(action string, row catalog.Server, probes []catalog.
 			recent := append([]string{row.ID}, slices.DeleteFunc(s.Recent, func(id string) bool { return id == row.ID })...)
 			s.Recent = recent[:min(len(recent), 12)]
 			s.Since = now()
-			a.record("Connected to " + row.Hostname)
+			label := row.Hostname
+			if label == "" {
+				label = row.City
+			} else if row.Name != "" {
+				label += " (" + row.Name + ")"
+			}
+			a.record("Connected to " + label)
 		} else {
 			if action == "refresh" {
 				a.lastLoad = time.Time{}
