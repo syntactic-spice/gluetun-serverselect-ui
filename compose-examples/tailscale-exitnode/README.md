@@ -33,20 +33,20 @@ docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
 4. Add new Linux server in your Tailscale machines console. Note the auth key.
 5. Enter above values in your `.env` file, leaving any unneeded fields empty or default. Follow comments in that file.
     - See [`SECURITY.md`](../../SECURITY.md) for authentication options for the web UI.
-6. Optionally replace named volumes with bind mounts in `compose.exitnode.yaml` or `compose.exitnode-direct.yaml`. Mount the same catalog directory at `/gluetun` in both services and keep it read-only in ServerSelect.
-7. For Approach #1 run `docker compose -f compose.exitnode.yaml up -d`. For Approach #2 run `docker compose -f compose.exitnode-direct.yaml up -d`.
-8. In Tailscale machines console, approve the new exit node. See [Tailscale's exit node guide](https://tailscale.com/docs/features/exit-nodes/configure).
-9. In the Tailscale client device, enable the exit node. Check client public IP against server select UI. Check that disconnecting in the UI prevents the client from accessing the internet.
-10. Stop the stack using the same file you used to start it.
+6. Start the project
+    - Approach #1 - `docker compose -f compose.exitnode.yaml up -d`
+    - Approach #2 - `docker compose -f compose.exitnode-direct.yaml up -d`.
+7. [Approve the exit node](https://tailscale.com/docs/features/exit-nodes/configure) in the Tailscale admin console.
+8. You can now access the UI on docker host's IP on port 8090 by default. For basic auth, sign in as `admin` with your UI password.
+8. Keep a separate management connection available during testing. Select the exit node on a test client and compare its public IP with the dashboard. Disconnect the VPN in ServerSelect and check that the client loses internet access. Reconnect the VPN when finished.
+9. When stopping the stack, use the same file you used to start it
     - Approach #1 — `docker compose -f compose.exitnode.yaml down`
     - Approach #2 — `docker compose -f compose.exitnode-direct.yaml down`
 
 ## Details
 
-Approach #1 uses [Userspace routing](https://tailscale.com/docs/reference/kernel-vs-userspace-routers) which supports TCP and UDP with limited ICMP support. Tailscale starts after Gluetun is healthy. Switching interrupts active flows and may temporarily disconnect the exit node. Keep a management path independent of that node.
+Approach #1 uses [userspace routing](https://tailscale.com/docs/reference/kernel-vs-userspace-routers), which supports TCP and UDP with limited ICMP support. Tailscale starts after Gluetun is healthy. Switching interrupts active flows and may temporarily disconnect the exit node.
 
-Tailscale uses the host’s ordinary network path for connections to peers, relays and Tailscale’s control service. The node routes forwarded IPv4 traffic from exit-node clients through Gluetun and blocks forwarded IPv6 traffic. Both network containers need access to `/dev/net/tun`.
+In Approach #2, Tailscale uses the host’s ordinary network path for connections to peers, relays and Tailscale’s control service. The node routes forwarded IPv4 traffic from exit-node clients through Gluetun and blocks forwarded IPv6 traffic. Both network containers need access to `/dev/net/tun`.
 
 The default Docker subnet is `10.203.247.0/28`. If it overlaps a LAN, VPN or Docker network, set `EXIT_NETWORK_PREFIX` to three unused private IPv4 octets, such as `10.42.99`. On legacy iptables kernels, set `TS_FIREWALL_MODE=iptables`.
-
-[Approve the exit node](https://tailscale.com/docs/features/exit-nodes/configure) in the Tailscale admin console. Open [ServerSelect](http://localhost:8090) as `admin` with your UI password. Select the exit node on a test client and compare its public IP with the dashboard. Disconnect the VPN and check that the client loses internet access. Keep a separate management connection available during testing.
