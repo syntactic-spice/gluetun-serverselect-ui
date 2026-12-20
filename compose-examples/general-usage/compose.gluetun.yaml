@@ -1,0 +1,43 @@
+name: gluetun
+
+services:
+  gluetun:
+    # Includes Gluetun #3485, which prevents cancelled startup checks from
+    # restarting the VPN during server changes.
+    image: qmcgaw/gluetun:3.41.4-rc2
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    restart: unless-stopped
+    # Podman may not inherit a health check from the image.
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    environment:
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
+      VPN_TYPE: ${VPN_TYPE:-wireguard}
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      OPENVPN_USER: ${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
+      UPDATER_PERIOD: 480h
+    configs:
+      - source: control
+        target: /gluetun/auth/config.toml
+    volumes:
+      - catalog:/gluetun
+
+# Add permissions to allow the ui container to control Gluetun via the API KEY
+configs:
+  control:
+    content: |
+      [[roles]]
+      name = "serverselect"
+      routes = ["GET /v1/vpn/settings", "PUT /v1/vpn/settings", "GET /v1/vpn/status", "PUT /v1/vpn/status", "GET /v1/publicip/ip", "GET /v1/portforward", "GET /v1/updater/status", "PUT /v1/updater/status"]
+      auth = "apikey"
+      apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
+volumes:
+  catalog:

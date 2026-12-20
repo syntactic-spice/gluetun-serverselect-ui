@@ -1,10 +1,10 @@
-name: gluetun-demo
+name: gluetun-tailscale
 
 services:
   gluetun:
     # Includes Gluetun #3485, which prevents cancelled startup checks from
-    # restarting the VPN during server changes. Pin the multi-platform index.
-    image: qmcgaw/gluetun:3.41.4-rc2@sha256:988620c7af8ca65dfd88e018d7dd0b7a7cae1423029462a136b4d8e6cf83f446
+    # restarting the VPN during server changes.
+    image: qmcgaw/gluetun:3.41.4-rc2
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     restart: unless-stopped
@@ -15,9 +15,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
-    # The demo HTTP service shares Gluetun's network namespace.
-    ports:
-      - "127.0.0.1:8080:8080"
     environment:
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
       VPN_TYPE: ${VPN_TYPE:-wireguard}
@@ -33,27 +30,48 @@ services:
     volumes:
       - catalog:/gluetun
 
-  web:
-    image: docker.io/library/busybox:1.37.0
+  serverselect:
+    user: "${SERVERSELECT_USER:-65532:65532}"
+    image: ghcr.io/syntactic-spice/gluetun-serverselect-ui:latest
+    restart: unless-stopped
+    depends_on:
+      gluetun:
+        condition: service_started
+    ports:
+      - "${UI_BIND:-0.0.0.0}:${UI_PORT:-8090}:8090"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      GLUETUN_URL: ${GLUETUN_URL:-}
+      GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
+      AUTH_MODE: ${AUTH_MODE:-basic}
+      UI_PASSWORD: ${UI_PASSWORD:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
+    volumes:
+      - catalog:/gluetun:ro
+      - state:/data
+
+  tailscale:
+    image: tailscale/tailscale:stable
     network_mode: service:gluetun
     depends_on:
       gluetun:
         condition: service_healthy
         restart: true
     restart: unless-stopped
-    user: "65532:65532"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
-    configs:
-      - source: homepage
-        target: /www/index.html
+    environment:
+      TS_HOSTNAME: ${TS_HOSTNAME:-gluetun-exit}
+      TS_AUTHKEY: ${TS_AUTHKEY:?Provide a Tailscale auth key}
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_EXTRA_ARGS: --advertise-exit-node --accept-dns=false
+    volumes:
+      - tailscale-state:/var/lib/tailscale
 
 configs:
-  homepage:
-    content: |
-      This demo web server shares Gluetun's network.
   control:
     content: |
       [[roles]]
@@ -62,4 +80,6 @@ configs:
       auth = "apikey"
       apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
 volumes:
+  tailscale-state:
   catalog:
+  state:

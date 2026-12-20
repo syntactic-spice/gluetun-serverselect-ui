@@ -62,10 +62,10 @@ tools = { "docker-compose" = "2.40.3" }
 env = { GLUETUN_API_KEY = "placeholder" }
 run = [
   "docker-compose --env-file /dev/null -f compose.dev.yaml config --quiet",
-  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode/compose.yaml config --quiet",
-  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode-direct/compose.yaml config --quiet",
-  "docker-compose --env-file /dev/null -f compose-examples/existing-gluetun/compose.gluetun.yaml config --quiet",
-  "docker-compose --env-file /dev/null -f compose-examples/existing-gluetun/compose.serverselect.yaml config --quiet"
+  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode/compose.exitnode.yaml config --quiet",
+  "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode/compose.exitnode-direct.yaml config --quiet",
+  "docker-compose --env-file /dev/null -f compose-examples/general-usage/compose.gluetun.yaml config --quiet",
+  "docker-compose --env-file /dev/null -f compose-examples/general-usage/compose.serverselect.yaml config --quiet"
 ]
 
 [tasks.release]

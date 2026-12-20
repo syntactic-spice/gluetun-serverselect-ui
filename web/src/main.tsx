@@ -329,7 +329,15 @@ function App() {
         )}
         <section className="hero" aria-label="Current VPN connection">
           <div className="scene">
-            <Landscape />
+            <Landscape
+              scene={
+                unknown || notice
+                  ? "storm"
+                  : s.state === "disconnected"
+                    ? "dusk"
+                    : "day"
+              }
+            />
             <div className="hero-content">
               <div
                 className={`connection ${connected && !waiting ? "online" : ""}`}
@@ -367,7 +375,7 @@ function App() {
                     ? "Waiting for a status update…"
                     : "Select a server below to connect"}
               </p>
-              <div className="flex gap-2.5 mt-5">
+              <div className="connection-actions flex gap-2.5 mt-5">
                 <Button
                   disabled={locked}
                   variant={connected ? "outline" : "default"}
@@ -495,17 +503,6 @@ function App() {
               <SlidersHorizontal />
               Filters{activeFilters ? " · " + activeFilters : ""}
             </Button>
-            <Button
-              variant="outline"
-              disabled={locked || !rows.length}
-              title="Choose a random server from all matching results across pages"
-              onClick={() =>
-                choose(rows[Math.floor(Math.random() * rows.length)])
-              }
-            >
-              <Shuffle />
-              Random
-            </Button>
           </div>
           {filters && (
             <div className="filters">
@@ -553,17 +550,31 @@ function App() {
               <Button size="sm" variant="ghost" onClick={reset}>
                 Reset
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                title="Choose the lowest measured latency in these results"
-                disabled={locked || !best}
-                onClick={() => choose(best)}
-              >
-                <Zap />
-                Fastest
-              </Button>
-              <p>Fastest uses measured results in this list.</p>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  title="Choose the lowest measured latency in these results"
+                  disabled={locked || !best}
+                  onClick={() => choose(best)}
+                >
+                  <Zap />
+                  Fastest
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={locked || !rows.length}
+                  title="Choose a random server from all matching results across pages"
+                  onClick={() =>
+                    choose(rows[Math.floor(Math.random() * rows.length)])
+                  }
+                >
+                  <Shuffle />
+                  Random
+                </Button>
+              </div>
+              <p>Click [Test latency] first before choosing Fastest</p>
             </div>
           )}
           <div className="server-table">

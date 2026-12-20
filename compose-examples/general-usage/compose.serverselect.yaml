@@ -5,14 +5,13 @@ services:
     user: "${SERVERSELECT_USER:-65532:65532}"
     image: ghcr.io/syntactic-spice/gluetun-serverselect-ui:latest
     restart: unless-stopped
-    # Comment out ports if using reverse proxy
     ports:
-      - "${UI_BIND:-0.0.0.0}:8090:8090"
+      - "${UI_BIND:-0.0.0.0}:${UI_PORT:-8090}:8090"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      GLUETUN_URL: http://gluetun:8000
+      GLUETUN_URL: ${GLUETUN_URL:-}
       GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
       AUTH_MODE: ${AUTH_MODE:-basic}
       UI_PASSWORD: ${UI_PASSWORD:-}
@@ -26,10 +25,10 @@ services:
 networks:
   default:
     external: true
-    name: gluetun-demo_default
+    name: gluetun_default
 
 volumes:
   catalog:
     external: true
-    name: gluetun-demo_catalog
+    name: gluetun_catalog
   state:

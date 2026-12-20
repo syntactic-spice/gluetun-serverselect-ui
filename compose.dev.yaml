@@ -3,8 +3,8 @@ name: gluetun-serverselect-dev
 services:
   gluetun:
     # Includes Gluetun #3485, which prevents cancelled startup checks from
-    # restarting the VPN during server changes. Pin the multi-platform index.
-    image: qmcgaw/gluetun:3.41.4-rc2@sha256:988620c7af8ca65dfd88e018d7dd0b7a7cae1423029462a136b4d8e6cf83f446
+    # restarting the VPN during server changes.
+    image: qmcgaw/gluetun:3.41.4-rc2
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     restart: unless-stopped
@@ -38,14 +38,13 @@ services:
     depends_on:
       gluetun:
         condition: service_started
-    # Comment out ports if using reverse proxy
     ports:
-      - "${UI_BIND:-0.0.0.0}:8090:8090"
+      - "${UI_BIND:-0.0.0.0}:${UI_PORT:-8090}:8090"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:
-      GLUETUN_URL: http://gluetun:8000
+      GLUETUN_URL: ${GLUETUN_URL:-}
       GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
       AUTH_MODE: ${AUTH_MODE:-basic}
       UI_PASSWORD: ${UI_PASSWORD:-}

@@ -30,7 +30,7 @@ try {
     );
     await button("Cancel").click();
   }
-  for (const width of [1280, 841, 768, 481, 390, 320]) {
+  for (const width of [1280, 841, 768, 570, 481, 390, 360, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.evaluate(() => document.fonts.ready);
     assert.equal(
@@ -41,10 +41,30 @@ try {
       await page.screenshot({
         path: process.env.SCREENSHOTS + "/dashboard-" + width + ".png",
       });
-    const random = await button("Random").boundingBox();
+    assert.equal(await button("Random").count(), 0);
+    assert.ok(await button("Filters").locator("svg").isVisible());
     const filters = await button("Filters").boundingBox();
-    assert.equal(random.y, filters.y);
-    assert.ok(random.x > filters.x);
+    const search = await page.locator(".search").boundingBox();
+    assert.equal(search.y, filters.y);
+    assert.ok(search.x + search.width <= filters.x);
+    if (width <= 570) {
+      const disconnect = await button("Disconnect").boundingBox();
+      const reconnect = await button("Reconnect").boundingBox();
+      const place = await page.locator(".place").boundingBox();
+      assert.ok(place.x + place.width <= disconnect.x);
+      assert.equal(disconnect.x, reconnect.x);
+      assert.ok(disconnect.y + disconnect.height <= reconnect.y);
+    }
+    await button("Filters").click();
+    const random = await button("Random").boundingBox();
+    const fastest = await button("Fastest").boundingBox();
+    assert.equal(random.y, fastest.y);
+    assert.ok(random.x >= fastest.x + fastest.width);
+    await page
+      .getByText("Click [Test latency] first before choosing Fastest", {
+        exact: true,
+      })
+      .waitFor();
     for (const control of [
       button("Random"),
       button("Filters"),
@@ -57,13 +77,13 @@ try {
       assert.equal(style[0], "0px");
       assert.notEqual(style[1], "none");
     }
-    await button("Filters").click();
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth),
       width,
     );
     await button("Filters").click();
   }
+  await button("Filters").click();
   const top = page.getByRole("navigation", {
     name: "Server pages above table",
   });
@@ -111,11 +131,9 @@ try {
   await row.waitFor();
   await checkRandom();
   await button("All servers").click();
-  await button("Filters").click();
   await page.getByLabel("region", { exact: false }).selectOption("Netherlands");
   await checkRandom();
   await button("Reset").click();
-  await button("Filters").click();
   await page.getByRole("searchbox").fill("no such server");
   assert.equal(await button("Random").isDisabled(), true);
   await page.getByRole("searchbox").fill("Brazil");
@@ -152,6 +170,17 @@ try {
     await page.unroute("**/api/action", intercept);
   }
   await checkReconnect();
+  const landscape = page.locator(".landscape");
+  assert.equal(await landscape.getAttribute("data-scene"), "day");
+  await button("Disconnect").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Disconnect" })
+    .click();
+  await page.getByText("No active connection", { exact: true }).waitFor();
+  assert.equal(await landscape.getAttribute("data-scene"), "dusk");
+  await page.locator(".hero").getByRole("button", { name: "Connect" }).click();
+  await button("Disconnect").waitFor();
   // A failed rollback must not permanently disable server selection.
   const failed = await (await page.request.get(base + "/api/state")).json();
   failed.status.state = "connecting";
@@ -164,6 +193,7 @@ try {
   await page.route("**/api/events", () => {});
   await page.reload();
   await page.getByText("Connection unverified", { exact: true }).waitFor();
+  assert.equal(await landscape.getAttribute("data-scene"), "storm");
   await row.waitFor();
   assert.equal(await button("Reconnect").isEnabled(), true);
   await checkReconnect();

@@ -334,6 +334,7 @@ select {
 }
 .filters p {
   width: 100%;
+  text-align: right;
 }
 .filters label {
   display: grid;
@@ -589,17 +590,27 @@ dialog::backdrop {
       );
   }
   .hero-content {
-    padding: 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    padding: 14px;
     width: 100%;
   }
+  .connection-actions {
+    grid-area: 1 / 2 / 4 / 3;
+    align-self: center;
+    flex-direction: column;
+    margin-top: 0;
+    gap: 6px;
+  }
   .hero-content button {
-    padding-inline: 11px;
+    padding-inline: 10px;
     font-size: 13px;
   }
   .place {
     font-size: 22px;
     gap: 8px;
-    width: 82%;
+    min-width: 0;
   }
   .place .flag {
     width: 26px;
@@ -609,7 +620,8 @@ dialog::backdrop {
     font-size: 11px;
   }
   .facts {
-    padding: 14px 0;
+    row-gap: 10px;
+    padding: 12px 0;
     grid-template-columns: 1.25fr 1fr 1fr;
   }
   .facts > div {
@@ -622,7 +634,7 @@ dialog::backdrop {
     font-size: 12px;
   }
   .titlebar {
-    margin: 20px 0 12px;
+    margin: 14px 0 10px;
   }
   h2 {
     font-size: 20px;
@@ -635,6 +647,22 @@ dialog::backdrop {
     gap: 5px;
     font-size: 12px;
   }
+  .tools {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .tools > button {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .search {
+    min-width: 0;
+    padding-inline: 10px;
+    gap: 6px;
+  }
+  .pager {
+    padding-block: 7px;
+  }
   th:first-child {
     width: 37px;
   }
@@ -646,8 +674,10 @@ dialog::backdrop {
   }
   th {
     font-size: 11px;
+    padding-block: 9px;
   }
   td {
+    padding-block: 6px;
     padding-right: 6px;
   }
   td:last-child {
@@ -724,11 +754,22 @@ dialog::backdrop {
   }
 }
 
-@media (max-width: 480px) {
-  .search {
-    flex: 1 0 100%;
+@media (max-width: 360px) {
+  .mobile-host {
+    word-break: break-all;
+  }
+  .hero-content {
+    padding: 12px;
+  }
+  .place {
+    font-size: 18px;
+    gap: 5px;
+  }
+  .connection-actions svg,
+  .search svg {
+    display: none;
   }
   .tools > button {
-    flex: 1;
+    padding-inline: 7px;
   }
 }
