@@ -10,3 +10,4 @@ tailscale-state/
 /compose-examples/*/data/
 *.log
 coverage/
+/todo.txt

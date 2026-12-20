@@ -19,7 +19,7 @@ try {
     const filters = page.getByRole("button", { name: /^Filters ·/ });
     if (await filters.count()) {
       await filters.click();
-      await button("Reset").click();
+      await button("Clear all").click();
       await button("Filters").click();
     }
   }
@@ -65,6 +65,16 @@ try {
       assert.ok(disconnect.y + disconnect.height <= reconnect.y);
     }
     await button("Filters").click();
+    const fields = await page
+      .locator(".filter-choice")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getBoundingClientRect().y),
+      );
+    if (width <= 600) {
+      assert.equal(fields[0], fields[1]);
+      assert.ok(fields[2] > fields[1]);
+      assert.equal(fields[2], fields[3]);
+    }
     const random = await button("Random").boundingBox();
     const fastest = await button("Fastest").boundingBox();
     assert.equal(random.y, fastest.y);
@@ -111,6 +121,13 @@ try {
       true,
     );
   }
+  const latencyHint = page.getByText(
+    "Click [Test latency] first before choosing Fastest",
+    { exact: true },
+  );
+  await button("Test latency").click();
+  await page.locator("tbody .ms").first().filter({ hasText: /ms/ }).waitFor();
+  assert.ok(await latencyHint.isVisible(), "other pages are still unmeasured");
   // Force the first matching result while viewing the second page.
   await page.evaluate(() => {
     window.savedRandom = Math.random;
@@ -122,6 +139,12 @@ try {
     delete window.savedRandom;
   });
   await bottom.getByRole("button", { name: "Previous page" }).click();
+  const city = page.getByRole("button", { name: /^City / });
+  const options = page.locator("dialog .filter-options label");
+  await city.click();
+  // The 21-server fixture has 20 distinct cities, including the last page.
+  assert.equal(await options.count(), 20);
+  await button("Done").click();
   for (const pager of [top, bottom]) {
     await pager.getByText(/^1–20 of/).waitFor();
     assert.equal(
@@ -129,6 +152,12 @@ try {
       true,
     );
   }
+  await button("Test latency").click();
+  await latencyHint.waitFor({ state: "detached" });
+  assert.equal(
+    await page.locator("tbody .ms").filter({ hasText: /ms/ }).count(),
+    20,
+  );
   await button("Use light theme").click();
   await button("Use dark theme").click();
   await button("Activity history").click();
@@ -138,6 +167,15 @@ try {
   if ((await star.getAttribute("aria-pressed")) === "false") await star.click();
   await button("Favorites").click();
   await row.waitFor();
+  const favoriteHosts = await page
+    .locator("tbody .desktop-host")
+    .allTextContents();
+  await page.getByRole("button", { name: /^Hostname / }).click();
+  assert.deepEqual(
+    (await options.allTextContents()).sort(),
+    favoriteHosts.sort(),
+  );
+  await button("Done").click();
   await checkRandom();
   await button("All servers").click();
   const region = page.getByRole("button", { name: /^Region / });
@@ -149,8 +187,29 @@ try {
   await region.click();
   await page.getByLabel("Germany", { exact: true }).uncheck();
   await button("Done").click();
+  const isp = page.getByRole("button", { name: /^ISP / });
+  const streaming = page.getByLabel("Streaming only", { exact: true });
+  await city.click();
+  assert.deepEqual(await options.allTextContents(), ["Amsterdam", "Rotterdam"]);
+  await page.getByLabel("Rotterdam", { exact: true }).check();
+  await button("Done").click();
+  assert.equal(await streaming.isDisabled(), true);
+  await region.click();
+  assert.deepEqual(await options.allTextContents(), ["Netherlands"]);
+  await button("Done").click();
+  await city.click();
+  // A field's own selections must not prevent adding another valid choice.
+  await page.getByLabel("Amsterdam", { exact: true }).check();
+  await button("Done").click();
+  assert.equal(await streaming.isEnabled(), true);
+  await city.click();
+  await button("Clear field").click();
+  await button("Done").click();
   const free = page.getByLabel("Free only", { exact: true });
   await free.check();
+  await isp.click();
+  assert.deepEqual(await options.allTextContents(), ["Atlas"]);
+  await button("Done").click();
   assert.equal(await page.locator("tbody tr").count(), 2);
   assert.equal(await page.getByLabel("Tor only").count(), 0);
   assert.equal(
@@ -158,12 +217,43 @@ try {
     0,
   );
   await free.uncheck();
+  await isp.click();
+  assert.deepEqual(await options.allTextContents(), ["Atlas", "Beacon"]);
+  await button("Done").click();
   assert.equal(await page.locator("tbody tr").count(), 3);
   await checkRandom();
-  await button("Reset").click();
+  await free.check();
+  await page.getByRole("searchbox").fill("Amsterdam");
+  await region.click();
+  const filterDialog = page.getByRole("dialog");
+  const hint = filterDialog.getByText("Clear others to see more options");
+  await hint.waitFor();
+  const clearOthers = button("Clear others");
+  assert.ok(
+    (await clearOthers.boundingBox()).x >
+      (await button("Clear field").boundingBox()).x,
+  );
+  await clearOthers.click();
+  await hint.waitFor({ state: "detached" });
+  assert.ok(await page.getByLabel("Netherlands", { exact: true }).isChecked());
+  assert.ok((await options.count()) > 1);
+  assert.equal(
+    await filterDialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    true,
+  );
+  await button("Done").click();
+  assert.equal(await page.getByRole("searchbox").inputValue(), "");
+  assert.equal(await free.isChecked(), false);
+  assert.equal(await page.locator("tbody tr").count(), 3);
+  await button("Clear all").click();
+  assert.equal(await page.locator("tbody tr").count(), 20);
   await page.getByRole("searchbox").fill("no such server");
   assert.equal(await button("Random").isDisabled(), true);
   await page.getByRole("searchbox").fill("Brazil");
+  await city.click();
+  assert.deepEqual(await options.allTextContents(), ["São Paulo"]);
+  await button("Done").click();
+  assert.equal(await isp.isDisabled(), true);
   await checkRandom();
   await button("Test latency").click();
   await page.getByText("197 ms", { exact: true }).waitFor();
@@ -252,7 +342,7 @@ try {
     await page.getByRole("button", { name: /^Hostname / }).count(),
     0,
   );
-  await button("Reset").click();
+  await button("Clear all").click();
   assert.equal(await page.locator("tbody tr").count(), 3);
   const actions = [];
   await page.route("**/api/action", (route) => {
@@ -278,7 +368,7 @@ try {
   await button("Filters · 1").click();
   await page.locator("tbody tr.current").waitFor();
   assert.equal(await page.locator("tbody tr").count(), 1);
-  await button("Reset").click();
+  await button("Clear all").click();
   assert.equal(await page.locator("tbody tr").count(), 3);
   await page.unroute("**/api/servers");
   await page.unroute("**/api/action");

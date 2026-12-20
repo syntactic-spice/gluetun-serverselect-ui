@@ -10,6 +10,7 @@ import {
   Clock3,
   Earth,
   History,
+  ListRestart,
   LoaderCircle,
   Moon,
   Power,
@@ -35,10 +36,12 @@ import {
   activeCount,
   changesSelection,
   serverTitle,
+  type Field,
   type Filters,
   elapsed,
   fastest,
   filterServers,
+  tabIds,
   type Filter,
   type Location,
   type Server,
@@ -281,8 +284,8 @@ function App() {
       action: { action: "reconnect" },
     });
   }
-  function reset() {
-    setCriteria({});
+  function clearFilters(keep?: Field) {
+    setCriteria(keep ? { [keep]: criteria[keep] } : {});
     setQuery("");
     setTab("All");
   }
@@ -499,14 +502,23 @@ function App() {
               <ServerFilters
                 key={defaultsFor}
                 servers={servers}
+                search={query}
+                ids={tabIds(state, tab)}
                 value={criteria}
                 onChange={setCriteria}
+                onClear={clearFilters}
               />
-              <Button size="sm" variant="ghost" onClick={reset}>
-                Reset
-              </Button>
-              <div className="flex gap-2">
+              <div className="filter-actions">
                 <Button
+                  size="sm"
+                  title="Clear all filters, search and tab selection"
+                  onClick={() => clearFilters()}
+                >
+                  <ListRestart />
+                  Clear all
+                </Button>
+                <Button
+                  className="ml-auto"
                   size="sm"
                   variant="outline"
                   title="Choose the lowest measured latency in these results"
@@ -529,7 +541,9 @@ function App() {
                   Random
                 </Button>
               </div>
-              <p>Click [Test latency] first before choosing Fastest</p>
+              {rows.some((row) => !(latency[row.id] >= 0)) && (
+                <p>Click [Test latency] first before choosing Fastest</p>
+              )}
             </div>
           )}
           <div className="server-table">
@@ -653,7 +667,7 @@ function App() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={servers.length ? reset : clear}
+                    onClick={servers.length ? () => clearFilters() : clear}
                   >
                     {servers.length ? "Clear filters" : "Retry"}
                   </Button>

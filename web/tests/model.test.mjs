@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   filterServers,
+  filterOptions,
+  tabIds,
   elapsed,
   fastest,
   features,
@@ -126,5 +128,85 @@ test("automatic hostname, name, and city pins keep the active label", () => {
       { hostnames: [a.hostname], free_only: true },
     ),
     true,
+  );
+});
+
+test("selectors omit their own constraint and honor all other filters, search and tab", () => {
+  const toronto = {
+    ...ca,
+    id: "on",
+    city: "Toronto",
+    region: "East",
+    hostname: "tor.example",
+    free: true,
+  };
+  const catalog = [ca, toronto, us];
+  const available = (filters, query = "", tab = "All") => {
+    const { options } = filterOptions(catalog, query, tabIds(db, tab), filters);
+    return Object.fromEntries(
+      options.map(({ key, values }) => [key, [...values.values()]]),
+    );
+  };
+  const choices = available({ countries: ["Canada"], regions: ["West"] });
+  assert.deepEqual(choices.regions, ["West", "East"]);
+  assert.deepEqual(choices.cities, ["Vancouver"]);
+  assert.deepEqual(choices.hostnames, [ca.hostname]);
+  assert.deepEqual(available({ regions: ["West", "East"] }).countries, [
+    "Canada",
+    "United States",
+  ]);
+  assert.deepEqual(available({ free_only: true }).regions, ["East"]);
+  assert.deepEqual(available({}, "EAST can").cities, ["Toronto"]);
+  assert.deepEqual(available({}, "", "Favorites").cities, ["Vancouver"]);
+  assert.deepEqual(available({}, "", "Recent").cities, ["Vancouver", "Boston"]);
+  assert.deepEqual(
+    available({ regions: ["West"] }, "Toronto", "Favorites").regions,
+    [],
+  );
+});
+
+test("empty choices retain applicable controls and stale selections remain removable", () => {
+  const { options, toggles } = filterOptions(
+    [{ ...us, free: true }, ca],
+    "",
+    null,
+    { countries: ["Nowhere"], tor_only: true, names: ["Retired"] },
+  );
+  const choice = (key) => options.find((o) => o.key === key);
+  assert.equal(choice("regions").visible, true);
+  assert.equal(choice("regions").values.size, 0);
+  assert.equal(choice("names").visible, true);
+  assert.equal(choice("isps").visible, false);
+  assert.equal(toggles.find((t) => t.key === "free_only").disabled, true);
+  assert.equal(toggles.find((t) => t.key === "tor_only").disabled, false);
+  assert.equal(
+    toggles.some((t) => t.key === "owned_only"),
+    false,
+  );
+});
+
+test("dedicated servers are discoverable only by hostname or category until explicitly selected", () => {
+  const dedicated = {
+    ...us,
+    dedicated: true,
+    categories: ["Dedicated IP"],
+    free: true,
+  };
+  const choices = (filters) => filterOptions([dedicated], "", null, filters);
+  const { options, toggles } = choices({});
+  assert.deepEqual(
+    options.filter((o) => o.values.size).map((o) => o.key),
+    ["categories", "hostnames"],
+  );
+  assert.equal(toggles[0].disabled, true);
+  assert.equal(
+    choices({ hostnames: [us.hostname] }).toggles[0].disabled,
+    false,
+  );
+  assert.equal(
+    choices({ categories: ["Dedicated IP"] }).options.find(
+      (o) => o.key === "cities",
+    ).values.size,
+    1,
   );
 });

@@ -40,7 +40,7 @@ These are assumed to be two separate compose projects (your gluetun project + se
 * Use a shared volume/mount for the server catalog (`/gluetun` inside your gluetun container)
 * Set optional server filters on Gluetun only. See the [provider settings](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers) for supported values.
 
-ServerSelect opens with Gluetun’s current filters, which can include a specific hostname or city from a previous switch. Use **Reset** to browse the full catalog for the configured provider and protocol. Available filters depend on the catalog. Editing them only changes the list until you select a server. Your filters stay in place while you browse, even after switching.
+ServerSelect opens with Gluetun’s current filters, which can include a specific hostname or city from a previous switch. Use **Clear all** to browse the full catalog for the configured provider and protocol. Available filters depend on the catalog. Editing them only changes the list until you select a server. Your filters stay in place while you browse, even after switching.
 
 Anyone with dashboard access can override these defaults, including plan filters such as `FREE_ONLY`. Your VPN account still needs access to the selected server. A failed switch triggers an attempt to restore the previous selection.
 

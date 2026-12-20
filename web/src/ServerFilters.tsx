@@ -3,8 +3,8 @@ import { ChevronDown } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Modal } from "./Modal";
 import {
-  features,
-  fields,
+  filterOptions,
+  hasMoreOptions,
   type Field,
   type Filters,
   type Server,
@@ -15,38 +15,35 @@ const pageSize = 150;
 
 interface Props {
   servers: Server[];
+  search: string;
+  ids: string[] | null;
   value: Filters;
   onChange: (value: Filters) => void;
+  onClear: (keep: Field) => void;
 }
 
 // Derive controls from the full catalog so narrowing results never hides
 // another filter. Keep stale defaults visible until the user clears them.
-export function ServerFilters({ servers, value, onChange }: Props) {
+export function ServerFilters({
+  servers,
+  search,
+  ids,
+  value,
+  onChange,
+  onClear,
+}: Props) {
   const [open, setOpen] = useState<Field>();
   const [limit, setLimit] = useState(pageSize);
   const [query, setQuery] = useState("");
-  const options = useMemo(
-    () =>
-      fields.map(([key, attr, label]) => {
-        const values = new Map<string, string>();
-        for (const server of servers) {
-          const entry = server[attr];
-          if (!entry) continue;
-          for (const item of Array.isArray(entry) ? entry : [entry])
-            values.set(String(item).toLowerCase(), String(item));
-        }
-        return { key, label, values };
-      }),
-    [servers],
-  );
-  const toggles = useMemo(
-    () =>
-      features.filter(
-        ([key, attr]) => value[key] || servers.some((s) => s[attr]),
-      ),
-    [servers, value],
+  const { options, toggles } = useMemo(
+    () => filterOptions(servers, search, ids, value),
+    [servers, search, ids, value],
   );
   const active = options.find((o) => o.key === open);
+  const restricted = useMemo(
+    () => active && hasMoreOptions(servers, active),
+    [servers, active],
+  );
   const selected = new Set(
     active ? value[active.key]?.map((v) => String(v).toLowerCase()) : [],
   );
@@ -71,45 +68,51 @@ export function ServerFilters({ servers, value, onChange }: Props) {
   }
   return (
     <>
-      {options.map(({ key, label, values }) => {
-        const chosen = value[key] ?? [];
-        if (!values.size && !chosen.length) return null;
-        return (
-          <Button
-            key={key}
-            variant="outline"
-            size="sm"
-            className="filter-choice"
-            aria-haspopup="dialog"
-            onClick={() => {
-              setOpen(key);
-              setQuery("");
-              setLimit(pageSize);
-            }}
-          >
+      <div className="filter-fields">
+        {options.map(({ key, label, values, visible }) => {
+          const chosen = value[key] ?? [];
+          if (!visible) return null;
+          return (
+            <Button
+              key={key}
+              variant="outline"
+              size="sm"
+              className="filter-choice"
+              aria-haspopup="dialog"
+              disabled={!values.size && !chosen.length}
+              onClick={() => {
+                setOpen(key);
+                setQuery("");
+                setLimit(pageSize);
+              }}
+            >
+              {label}
+              <span className={chosen.length ? "text-accent" : ""}>
+                {chosen.length > 1
+                  ? chosen.length + " selected"
+                  : (chosen[0] ?? "Any")}
+              </span>
+              <ChevronDown />
+            </Button>
+          );
+        })}
+      </div>
+      <div className="filter-toggles">
+        {toggles.map(({ key, label, disabled }) => (
+          <label key={key}>
+            <input
+              type="checkbox"
+              checked={!!value[key]}
+              disabled={disabled}
+              onChange={(e) => onChange({ ...value, [key]: e.target.checked })}
+            />
             {label}
-            <span className={chosen.length ? "text-accent" : ""}>
-              {chosen.length > 1
-                ? chosen.length + " selected"
-                : (chosen[0] ?? "Any")}
-            </span>
-            <ChevronDown />
-          </Button>
-        );
-      })}
-      {toggles.map(([key, , label]) => (
-        <label key={key}>
-          <input
-            type="checkbox"
-            checked={!!value[key]}
-            onChange={(e) => onChange({ ...value, [key]: e.target.checked })}
-          />
-          {label}
-        </label>
-      ))}
+          </label>
+        ))}
+      </div>
       {active && (
         <Modal title={active.label} close={() => setOpen(undefined)}>
-          {choices.length > 10 && (
+          {(choices.length > 10 || query) && (
             <div className="search w-full mb-3">
               <input
                 type="search"
@@ -150,12 +153,36 @@ export function ServerFilters({ servers, value, onChange }: Props) {
               </Button>
             )}
           </div>
-          <div className="flex justify-between items-center gap-2 mt-4">
-            <Button variant="ghost" onClick={() => change(active.key, [])}>
-              Clear
+          <div className="flex flex-wrap items-center gap-1 mt-4">
+            <Button
+              size="sm"
+              className="px-2"
+              variant="ghost"
+              onClick={() => change(active.key, [])}
+            >
+              Clear field
             </Button>
-            <Button onClick={() => setOpen(undefined)}>Done</Button>
+            <Button
+              size="sm"
+              className="px-2"
+              onClick={() => onClear(active.key)}
+            >
+              Clear others
+            </Button>
+            <Button
+              size="sm"
+              className="ml-auto"
+              variant="outline"
+              onClick={() => setOpen(undefined)}
+            >
+              Done
+            </Button>
           </div>
+          {restricted && (
+            <div className="mt-2 text-xs text-(--muted)" role="status">
+              Clear others to see more options
+            </div>
+          )}
         </Modal>
       )}
     </>

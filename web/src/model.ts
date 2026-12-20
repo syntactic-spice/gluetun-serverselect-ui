@@ -123,11 +123,11 @@ export function serverTitle(s: Server) {
     .join(" · ");
 }
 
-function matches(filters: Filters) {
+function matches(filters: Filters, except?: Field) {
   // Compile multi-value defaults once per query, even on large catalogs.
   const lists = fields.flatMap(([key, attr]) => {
     const entries = filters[key];
-    if (!entries?.length) return [];
+    if (key === except || !entries?.length) return [];
     const allowed = new Set(entries.map((v) => String(v).toLowerCase()));
     return [
       (s: Server) =>
@@ -139,28 +139,30 @@ function matches(filters: Filters) {
   const flags = features.filter(([key]) => filters[key]);
   return (s: Server) =>
     (!s.dedicated ||
+      except === "categories" ||
+      except === "hostnames" ||
       !!filters.categories?.length ||
       !!filters.hostnames?.length) &&
     flags.every(([, attr]) => s[attr]) &&
     lists.every((test) => test(s));
 }
 
-export function filterServers(
-  servers: Server[],
-  state: Pick<State, "favorites" | "recent" | "latency">,
+export function tabIds(
+  state: Pick<State, "favorites" | "recent">,
   tab: Filter,
-  q: string,
-  filters: Filters,
-  sort: Sort | null,
-  ascending: boolean,
 ) {
+  return tab === "All"
+    ? null
+    : tab === "Favorites"
+      ? state.favorites
+      : state.recent;
+}
+
+function inScope(q: string, ids: string[] | null) {
   const query = q.trim().toLowerCase().split(/\s+/);
-  const ids =
-    tab === "All" ? null : tab === "Favorites" ? state.favorites : state.recent;
-  const accept = matches(filters);
-  const filtered = servers.filter((s) => {
-    if (ids && !ids.includes(s.id)) return false;
-    if (!accept(s)) return false;
+  const allowed = ids && new Set(ids);
+  return (s: Server) => {
+    if (allowed && !allowed.has(s.id)) return false;
     if (!query[0]) return true;
     const text = [
       s.country,
@@ -175,7 +177,80 @@ export function filterServers(
       .join(" ")
       .toLowerCase();
     return query.every((word) => text.includes(word));
+  };
+}
+
+// The catalog determines which controls exist. Search and the current tab
+// always apply, but each selector offers alternatives to its own selections.
+export function filterOptions(
+  servers: Server[],
+  q: string,
+  ids: string[] | null,
+  filters: Filters,
+) {
+  const scoped = ids || q.trim() ? servers.filter(inScope(q, ids)) : servers;
+  const rows = scoped.filter(matches(filters));
+  const options = fields.map(([key, attr, label]) => {
+    const values = new Map<string, string>();
+    // A dedicated server can become eligible by explicitly choosing its
+    // category or hostname even when it is absent from the current results.
+    const candidates =
+      filters[key]?.length || key === "categories" || key === "hostnames"
+        ? scoped.filter(matches(filters, key))
+        : rows;
+    for (const server of candidates) {
+      const entry = server[attr];
+      if (!entry) continue;
+      for (const item of Array.isArray(entry) ? entry : [entry])
+        values.set(String(item).toLowerCase(), String(item));
+    }
+    const visible =
+      values.size > 0 ||
+      !!filters[key]?.length ||
+      servers.some((s) =>
+        attr === "categories" ? s.categories?.length : s[attr],
+      );
+    return { key, attr, label, values, visible };
   });
+  const toggles = features
+    .filter(([key, attr]) => filters[key] || servers.some((s) => s[attr]))
+    .map(([key, attr, label]) => ({
+      key,
+      label,
+      disabled: !filters[key] && !rows.some((s) => s[attr]),
+    }));
+  return { options, toggles };
+}
+
+// Compare distinct choices, not row counts. Removing a constraint can add
+// servers without adding any new values to the field being edited.
+export function hasMoreOptions(
+  servers: Server[],
+  field: ReturnType<typeof filterOptions>["options"][number],
+) {
+  const eligible = matches({}, field.key);
+  return servers.some((server) => {
+    if (!eligible(server)) return false;
+    const entry = server[field.attr];
+    if (!entry) return false;
+    return (Array.isArray(entry) ? entry : [entry]).some(
+      (item) => !field.values.has(String(item).toLowerCase()),
+    );
+  });
+}
+
+export function filterServers(
+  servers: Server[],
+  state: Pick<State, "favorites" | "recent" | "latency">,
+  tab: Filter,
+  q: string,
+  filters: Filters,
+  sort: Sort | null,
+  ascending: boolean,
+) {
+  const scope = inScope(q, tabIds(state, tab));
+  const accept = matches(filters);
+  const filtered = servers.filter((s) => scope(s) && accept(s));
   return filtered.sort((a, b) => {
     if (!sort && tab === "Recent")
       return state.recent.indexOf(a.id) - state.recent.indexOf(b.id);
