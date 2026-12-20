@@ -197,10 +197,10 @@ try {
   await row.waitFor();
   assert.equal(await button("Reconnect").isEnabled(), true);
   await checkReconnect();
-  assert.equal(
-    await row.getByRole("button", { name: "Connect", exact: true }).isEnabled(),
-    true,
-  );
+  // Reconnect returns before the state refresh unlocks server selection.
+  await row
+    .getByRole("button", { name: "Connect", exact: true })
+    .click({ trial: true });
   await page.unroute("**/api/events");
   await page.unroute("**/api/state");
   await page.route("**/api/events", (route) => route.abort());
