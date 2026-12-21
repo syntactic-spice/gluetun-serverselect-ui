@@ -48,6 +48,7 @@ type dashboard struct {
 type controller interface {
 	Status(context.Context) (vpn.Status, error)
 	SwitchFiltered(context.Context, vpn.Filters, vpn.Status, bool) error
+	Random(context.Context, vpn.Filters, vpn.Status) error
 	Control(context.Context, string) error
 }
 
@@ -198,8 +199,19 @@ func (a *application) syncStatus(ctx context.Context) {
 			a.servers, s.Source, a.lastLoad = rows, source, time.Now()
 		}
 	}
-	if s.Mock && status.State == "connected" && len(status.Filters.Hostnames) == 0 {
-		status.Hostname = "nl-001.windscribe.example"
+	if s.Mock && status.State == "connected" {
+		// Simulate the endpoint chosen by the mock tunnel without modifying
+		// its settings. Keep the demo's initial Amsterdam connection stable.
+		matches := matcher(status.Filters)
+		for _, row := range a.servers {
+			if !matches(row) {
+				continue
+			}
+			status.Hostname = row.Hostname
+			if row.Hostname == "nl-001.windscribe.example" {
+				break
+			}
+		}
 	}
 	if status.State != "connected" {
 		s.Since = ""
@@ -213,7 +225,7 @@ func (a *application) syncStatus(ctx context.Context) {
 	s.ActiveID = ""
 	if status.State == "connected" {
 		current := status.Filters
-		if s.Mock && len(current.Hostnames) == 0 {
+		if s.Mock && status.Hostname != "" {
 			current.Hostnames = []string{status.Hostname}
 		}
 		if row, ok := uniqueMatch(a.servers, current); ok {
@@ -258,7 +270,9 @@ func (a *application) start(action string, row catalog.Server, target vpn.Filter
 		defer cancel()
 		var err error
 		switch action {
-		case "switch", "restore", "random":
+		case "random":
+			err = a.client.Random(ctx, target, status)
+		case "switch", "restore":
 			err = a.client.SwitchFiltered(ctx, target, status, action == "restore")
 		default:
 			err = a.client.Control(ctx, action)
@@ -268,6 +282,12 @@ func (a *application) start(action string, row catalog.Server, target vpn.Filter
 		if err != nil {
 			s.Error = err.Error()
 			a.record(action + " failed: " + s.Error)
+		} else if action == "random" {
+			// Keeping a saved pin would silently undo Random on the next poll.
+			s.Last = ""
+			a.restored = false
+			s.Since = now()
+			a.record("Connected using Gluetun server selection")
 		} else if row.ID != "" {
 			s.Last = row.ID
 			recent := append([]string{row.ID}, slices.DeleteFunc(s.Recent, func(id string) bool { return id == row.ID })...)

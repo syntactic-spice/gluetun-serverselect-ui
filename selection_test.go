@@ -90,3 +90,55 @@ func TestFilterCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestRandomReplacesPinAndSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	a := demo(t, dir)
+	var selected catalog.Server
+	for _, s := range a.servers {
+		if s.City == "Rotterdam" {
+			selected = s
+		}
+	}
+	post(t, a, fmt.Sprintf(`{"action":"switch","id":%q}`, selected.ID), 202)
+	post(t, a, `{"action":"random","filters":{"regions":["Netherlands"]}}`, 202)
+	f := a.state.Status.Filters
+	if len(f.Hostnames) != 0 || len(f.Names) != 0 || len(f.Numbers) != 0 || !slices.Equal(f.Regions, []string{"Netherlands"}) || a.state.Last != "" {
+		t.Fatalf("random pinned a server: %+v", a.state)
+	}
+	if b := demo(t, dir); b.state.Last != "" || b.restored {
+		t.Fatal("restored old pin after restart")
+	}
+	post(t, a, `{"action":"random","filters":{"free_only":true}}`, 202)
+	if !a.state.Status.Filters.FreeOnly || len(a.state.Status.Filters.Hostnames) != 0 {
+		t.Fatal("feature-only filters were lost")
+	}
+	post(t, a, `{"action":"random","filters":{}}`, 202)
+	if a.state.Status.Filters.FreeOnly || len(a.state.Status.Filters.Hostnames) != 0 {
+		t.Fatal("clear all left filters")
+	}
+	post(t, a, `{"action":"random","filters":{"cities":["Berlin"],"free_only":true}}`, 400)
+	post(t, a, `{"action":"random","filters":{"cities":["Berlin","unlisted"]}}`, 400)
+	post(t, a, `{"action":"random","ids":["unlisted"]}`, 400)
+}
+
+func TestRandomScopedResults(t *testing.T) {
+	rows := []catalog.Server{
+		{ID: "a", Hostname: "shared", Name: "one"},
+		{ID: "b", Hostname: "shared", Name: "two"},
+		{ID: "c", Hostname: "other", Name: "three"},
+	}
+	f, ok := randomFilters(rows, vpn.Filters{}, []string{"a", "c"})
+	if !ok || !matcher(f)(rows[0]) || matcher(f)(rows[1]) || !matcher(f)(rows[2]) {
+		t.Fatalf("wrong subset: %+v", f)
+	}
+	rows[1].Name = "one"
+	if _, ok = randomFilters(rows, vpn.Filters{}, []string{"a", "c"}); ok {
+		t.Fatal("accepted ambiguous subset")
+	}
+	cities := []catalog.Server{{ID: "x", City: "London"}, {ID: "y", City: "Paris"}, {ID: "z", City: "Berlin"}}
+	f, ok = randomFilters(cities, vpn.Filters{}, []string{"x", "z"})
+	if !ok || !slices.Equal(f.Cities, []string{"London", "Berlin"}) || len(f.Hostnames) != 0 {
+		t.Fatalf("wrong cities: %+v", f)
+	}
+}

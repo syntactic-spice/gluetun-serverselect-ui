@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"mime"
 	"net/http"
 	"slices"
@@ -109,6 +108,7 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var row catalog.Server
+	var target vpn.Filters
 	switch q.Action {
 	case "favorite", "switch":
 		var ok bool
@@ -136,18 +136,20 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "random":
-		count := 0
-		matches := matcher(q.Filters)
-		for _, candidate := range a.servers {
-			if matches(candidate) && (q.Country == "" || candidate.Country == q.Country) && (q.Region == "" || candidate.Region == q.Region) && (q.City == "" || candidate.City == q.City) {
-				count++
-				if rand.IntN(count) == 0 {
-					row = candidate
-				}
-			}
+		// Also accept the legacy single-location fields.
+		if q.Country != "" {
+			q.Filters.Countries = []string{q.Country}
 		}
-		if count == 0 {
-			fail(400, "No matching servers")
+		if q.Region != "" {
+			q.Filters.Regions = []string{q.Region}
+		}
+		if q.City != "" {
+			q.Filters.Cities = []string{q.City}
+		}
+		var ok bool
+		target, ok = randomFilters(a.servers, q.Filters, q.IDs)
+		if !ok {
+			fail(400, "Gluetun cannot match this selection. Clear search or adjust the filters.")
 			return
 		}
 	case "probe":
@@ -158,7 +160,6 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 		fail(400, "Unknown action")
 		return
 	}
-	var target vpn.Filters
 	if row.ID != "" {
 		var ok bool
 		target, ok = selectionFor(a.servers, row, q.Filters)

@@ -344,3 +344,24 @@ func TestRestoreYieldsToNewDefaultsAndDisconnect(t *testing.T) {
 		}
 	}
 }
+
+func TestRandomRestartsWhenFiltersUnchanged(t *testing.T) {
+	c := New("", "", true)
+	mock := c.http.Transport
+	var writes []string
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "PUT" {
+			writes = append(writes, r.URL.Path)
+		}
+		return mock.RoundTrip(r)
+	})
+	observed := Status{Provider: "windscribe", Protocol: "wireguard"}
+	for _, filters := range []Filters{{}, {Regions: []string{"Germany", "Netherlands"}}, {Regions: []string{"Germany", "Netherlands"}}} {
+		if err := c.Random(t.Context(), filters, observed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(writes, ",") != "/v1/vpn/status,/v1/vpn/status,/v1/vpn/settings,/v1/vpn/status,/v1/vpn/status" {
+		t.Fatalf("unexpected writes: %v", writes)
+	}
+}

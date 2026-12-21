@@ -8,8 +8,6 @@ import {
   fastest,
   features,
   activeCount,
-  sameFilters,
-  changesSelection,
 } from "../src/model.ts";
 const us = {
   country: "United States",
@@ -82,11 +80,6 @@ test("provider defaults combine lists, identifiers, categories, and features", (
   assert.deepEqual(matching({ ...selected, numbers: [41] }), []);
   assert.deepEqual(matching({ ...selected, categories: ["standard"] }), []);
   assert.equal(activeCount(selected), 7);
-  assert.equal(
-    sameFilters(selected, { ...selected, regions: [], tor_only: false }),
-    true,
-  );
-  assert.equal(sameFilters(selected, { ...selected, free_only: false }), false);
 });
 test("feature filters exclude unsupported servers and dedicated rows require explicit selection", () => {
   for (const [key, attr] of features) {
@@ -102,33 +95,6 @@ test("feature filters exclude unsupported servers and dedicated rows require exp
   assert.deepEqual(rows({}), []);
   assert.deepEqual(rows({ categories: ["Dedicated IP"] }), [dedicated]);
   assert.deepEqual(rows({ hostnames: [us.hostname] }), [dedicated]);
-});
-
-test("automatic hostname, name, and city pins keep the active label", () => {
-  const a = { ...ca, name: "A", free: true };
-  const b = { ...ca, id: "b", name: "B" };
-  const city = { ...ca, hostname: "" };
-  assert.equal(
-    changesSelection([ca], ca, {}, { hostnames: [ca.hostname] }),
-    false,
-  );
-  assert.equal(
-    changesSelection([a, b], a, {}, { hostnames: [a.hostname], names: ["A"] }),
-    false,
-  );
-  assert.equal(
-    changesSelection([city], city, {}, { cities: [ca.city] }),
-    false,
-  );
-  assert.equal(
-    changesSelection(
-      [a, b],
-      a,
-      {},
-      { hostnames: [a.hostname], free_only: true },
-    ),
-    true,
-  );
 });
 
 test("selectors omit their own constraint and honor all other filters, search and tab", () => {

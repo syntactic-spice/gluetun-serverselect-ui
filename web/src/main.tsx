@@ -34,7 +34,6 @@ import { ServerFilters } from "./ServerFilters";
 import { Landscape } from "./Landscape";
 import {
   activeCount,
-  changesSelection,
   serverTitle,
   type Field,
   type Filters,
@@ -564,9 +563,23 @@ function App() {
                   size="sm"
                   variant="outline"
                   disabled={locked || !rows.length}
-                  title="Choose a random server from all matching results across pages"
+                  title="Let Gluetun pick from all matching servers on each connection"
                   onClick={() =>
-                    choose(rows[Math.floor(Math.random() * rows.length)])
+                    select({
+                      action: {
+                        action: "random",
+                        filters: criteria,
+                        ids:
+                          tab !== "All" || query.trim()
+                            ? rows.map((row) => row.id)
+                            : undefined,
+                      },
+                      title: "Let Gluetun choose a server?",
+                      description:
+                        rows.length === 1
+                          ? "Only one server matches the current filters. Gluetun will use it on each connection."
+                          : `Gluetun will choose from ${rows.length.toLocaleString()} matching servers now and on each reconnect.`,
+                    })
                   }
                 >
                   <Shuffle />
@@ -662,13 +675,7 @@ function App() {
                         </button>
                       </td>
                       <td>
-                        {current &&
-                        !changesSelection(
-                          servers,
-                          r,
-                          criteria,
-                          s.filters ?? {},
-                        ) ? (
+                        {current ? (
                           <span className="good active-label">
                             <i />
                             Active
@@ -681,7 +688,7 @@ function App() {
                             disabled={locked}
                             onClick={() => choose(r)}
                           >
-                            {current ? "Apply" : "Connect"}
+                            Connect
                           </Button>
                         )}
                       </td>
@@ -731,7 +738,9 @@ function App() {
       {selection && (
         <Modal title={selection.title} close={() => select(undefined)}>
           <p
-            className={selection.action.action === "probe" ? "text-sm" : "host"}
+            className={
+              selection.action.action === "switch" ? "host" : "text-sm"
+            }
           >
             {selection.description}
           </p>

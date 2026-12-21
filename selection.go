@@ -144,3 +144,68 @@ func selectionFor(rows []catalog.Server, s catalog.Server, f vpn.Filters) (vpn.F
 	_, ok := uniqueMatch(rows, f)
 	return f, ok
 }
+
+// Random leaves the choice to Gluetun. Search and tab selections are local,
+// so translate a narrower subset to catalog selectors only when necessary.
+// Verify the resulting filters exactly describe that subset before applying.
+func randomFilters(rows []catalog.Server, f vpn.Filters, ids []string) (vpn.Filters, bool) {
+	if !knownFilters(rows, f) {
+		return vpn.Filters{}, false
+	}
+	match := matcher(f)
+	if ids == nil {
+		return f, slices.ContainsFunc(rows, match)
+	}
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	var subset []catalog.Server
+	count := 0
+	for _, s := range rows {
+		if !match(s) {
+			continue
+		}
+		count++
+		if wanted[s.ID] {
+			subset = append(subset, s)
+		}
+	}
+	if len(subset) == 0 || len(subset) != len(wanted) {
+		return vpn.Filters{}, false
+	}
+	if len(subset) == count {
+		return f, true
+	}
+	for _, field := range []struct {
+		values *[]string
+		get    func(catalog.Server) string
+	}{
+		{&f.Hostnames, func(s catalog.Server) string { return s.Hostname }},
+		{&f.Names, func(s catalog.Server) string { return s.Name }},
+		{&f.Cities, func(s catalog.Server) string { return s.City }},
+	} {
+		var values []string
+		seen := map[string]bool{}
+		for _, s := range subset {
+			v := field.get(s)
+			if v == "" {
+				values = nil
+				break
+			}
+			if !seen[v] {
+				values = append(values, v)
+				seen[v] = true
+			}
+		}
+		if len(values) == 0 {
+			continue
+		}
+		*field.values = values
+		matches := matcher(f)
+		if !slices.ContainsFunc(rows, func(s catalog.Server) bool { return !wanted[s.ID] && matches(s) }) {
+			return f, true
+		}
+	}
+	return vpn.Filters{}, false
+}

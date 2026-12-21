@@ -188,6 +188,15 @@ func (c *Client) SwitchFiltered(ctx context.Context, target Filters, observed St
 	if target.selection() == (Selection{}) {
 		return errors.New("choose a server or location")
 	}
+	return c.switchSettings(ctx, target, observed, restore, false)
+}
+
+// Random permits an empty selection (all servers) and feature-only filters.
+func (c *Client) Random(ctx context.Context, target Filters, observed Status) error {
+	return c.switchSettings(ctx, target, observed, false, true)
+}
+
+func (c *Client) switchSettings(ctx context.Context, target Filters, observed Status, restore, random bool) error {
 	c.mutations.Lock()
 	defer c.mutations.Unlock()
 	id := catalogIdentity{observed.Provider, observed.Protocol, observed.Transport}
@@ -204,7 +213,18 @@ func (c *Client) SwitchFiltered(ctx context.Context, target Filters, observed St
 	if restore && (state != "running" || !previous.equal(observed.Filters)) {
 		return errors.New("skipped restore because Gluetun settings or state changed")
 	}
-	err = c.apply(ctx, id, target, true, &previous, c.attempt)
+	// Gluetun ignores unchanged settings, so explicitly reconnect for a
+	// fresh choice when Random is repeated with the same filters.
+	if random && previous.equal(target) {
+		if state != "stopped" {
+			err = c.setRunning(ctx, false)
+		}
+		if err == nil {
+			err = c.setRunning(ctx, true)
+		}
+	} else {
+		err = c.apply(ctx, id, target, true, &previous, c.attempt)
+	}
 	if err == nil || rejected(err) {
 		return err
 	}

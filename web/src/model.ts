@@ -82,42 +82,6 @@ export function activeCount(filters: Filters) {
   );
 }
 
-export function sameFilters(a: Filters, b: Filters) {
-  return (
-    features.every(([key]) => !!a[key] === !!b[key]) &&
-    fields.every(
-      ([key]) =>
-        (a[key] ?? []).join("\0").toLowerCase() ===
-        (b[key] ?? []).join("\0").toLowerCase(),
-    )
-  );
-}
-
-// Compare against the selectors Gluetun needs for this row. In particular,
-// a switch can pin a hostname (or a city) without changing the user's filters.
-export function changesSelection(
-  servers: Server[],
-  row: Server,
-  criteria: Filters,
-  applied: Filters,
-) {
-  if (sameFilters(criteria, applied)) return false;
-  const target = { ...criteria };
-  if (row.hostname) target.hostnames = [row.hostname];
-  else target.cities = [row.city];
-  const candidates = servers.filter(matches(target));
-  if (candidates.length > 1) {
-    if (row.name) target.names = [row.name];
-    if (row.number) target.numbers = [row.number];
-    if (candidates.filter(matches(target)).length > 1) {
-      if (row.city) target.cities = [row.city];
-      if (row.region) target.regions = [row.region];
-      if (row.country) target.countries = [row.country];
-    }
-  }
-  return !sameFilters(target, applied);
-}
-
 export function serverTitle(s: Server) {
   return [s.hostname, s.name, s.number && "#" + s.number]
     .filter(Boolean)

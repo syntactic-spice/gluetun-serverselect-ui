@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { normalize, type Filters, type Server, type State } from "./model";
 export type Action =
   | { action: "switch"; id: string; filters: Filters }
+  | { action: "random"; filters: Filters; ids?: string[] }
   | { action: "favorite"; id: string }
   | { action: "connect" | "disconnect" | "reconnect" | "refresh" }
   | { action: "cancel-probe" }

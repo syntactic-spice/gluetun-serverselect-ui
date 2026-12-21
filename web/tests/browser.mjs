@@ -26,16 +26,17 @@ try {
   await page.locator("tbody tr").first().waitFor();
   await clearDefaults();
   assert.equal(await page.title(), "Gluetun ServerSelect");
-  async function checkRandom(expected) {
-    const hosts =
-      expected ?? (await page.locator("tbody .desktop-host").allTextContents());
+  async function checkRandom() {
+    const count = Number(await page.locator(".count").textContent());
     await button("Random").click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("dialog", {
+      name: "Let Gluetun choose a server?",
+    });
     await dialog.waitFor();
-    const text = await dialog.innerText();
     assert.ok(
-      hosts.some((host) => text.includes(host)),
-      "Random chose a server outside the matching list",
+      (await dialog.innerText()).includes(
+        count === 1 ? "Only one server" : count + " matching servers",
+      ),
     );
     await button("Cancel").click();
   }
@@ -109,10 +110,6 @@ try {
   const bottom = page.getByRole("navigation", {
     name: "Server pages below table",
   });
-  const firstHost = await page
-    .locator("tbody .desktop-host")
-    .first()
-    .textContent();
   await top.getByRole("button", { name: "Next page" }).click();
   for (const pager of [top, bottom]) {
     await pager.getByText(/^21–/).waitFor();
@@ -137,16 +134,7 @@ try {
   ]);
   assert.equal(probeRequest.postDataJSON().ids.length, 21);
   await latencyHint.waitFor({ state: "detached" });
-  // Force the first matching result while viewing the second page.
-  await page.evaluate(() => {
-    window.savedRandom = Math.random;
-    Math.random = () => 0;
-  });
-  await checkRandom([firstHost]);
-  await page.evaluate(() => {
-    Math.random = window.savedRandom;
-    delete window.savedRandom;
-  });
+  await checkRandom();
   await bottom.getByRole("button", { name: "Previous page" }).click();
   const city = page.getByRole("button", { name: /^City / });
   const options = page.locator("dialog .filter-options label");
@@ -192,6 +180,11 @@ try {
   await page.getByLabel("Germany", { exact: true }).check();
   await button("Done").click();
   assert.equal(await page.locator("tbody tr").count(), 5);
+  await page
+    .locator("tbody tr.current")
+    .getByText("Active", { exact: true })
+    .waitFor();
+  assert.equal(await button("Apply").count(), 0);
   await region.click();
   await page.getByLabel("Germany", { exact: true }).uncheck();
   await button("Done").click();
@@ -231,6 +224,19 @@ try {
   assert.equal(await page.locator("tbody tr").count(), 3);
   await checkRandom();
   await free.check();
+  await button("Random").click();
+  const [randomRequest] = await Promise.all([
+    page.waitForRequest(
+      (r) =>
+        r.url().endsWith("/api/action") && r.postDataJSON().action === "random",
+    ),
+    page.getByRole("dialog").getByRole("button", { name: "Connect" }).click(),
+  ]);
+  const randomAction = randomRequest.postDataJSON();
+  assert.deepEqual(randomAction.filters.regions, ["Netherlands"]);
+  assert.equal(randomAction.id, undefined);
+  assert.equal(randomAction.ids, undefined);
+  assert.equal(randomAction.filters.hostnames?.length ?? 0, 0);
   await page.getByRole("searchbox").fill("Amsterdam");
   await region.click();
   const filterDialog = page.getByRole("dialog");
