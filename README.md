@@ -8,8 +8,7 @@ My main use case is in a self-hosted **Tailscale VPN exit node** (similar to Mul
 ## Features
 * ✨ **Change servers** without restarting the container
 * Start/stop/reconnect VPN
-* Measure and sort servers by **latency**. **Test latency** checks all matching pages in the background. Each endpoint gets three sequential TCP connection attempts on port 443, with a two-second timeout per attempt. The dashboard shows the median of successful samples or `N/A` if all three fail. Servers sharing an IP share one set of samples. Successful measurements are cached for 15 minutes. Click an individual latency value to retest that server.
-* Tests covering more than 100 uncached servers ask for confirmation. You can cancel at any time and keep completed results. **Fastest** uses the available measurements.
+* Measure and sort servers by **latency**.
 * Search, filter and sort by **city and country**
 * View connection **status**, public IP, forwarded port, VPN health, protocol
 * **Favorites** and recents

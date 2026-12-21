@@ -322,10 +322,10 @@ try {
   await row.waitFor();
   assert.equal(await button("Reconnect").isEnabled(), true);
   await checkReconnect();
-  assert.equal(
-    await row.getByRole("button", { name: "Connect", exact: true }).isEnabled(),
-    true,
-  );
+  // Reconnect returns before the state refresh unlocks server selection.
+  await row
+    .getByRole("button", { name: "Connect", exact: true })
+    .click({ trial: true });
   // Emulate a provider with city-only selection. Live settings after a switch
   // should become defaults on reload, not replace the current browsing session.
   const cities = ["Amsterdam", "Berlin", "Zurich"].map((city, i) => ({
