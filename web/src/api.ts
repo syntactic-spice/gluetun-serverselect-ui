@@ -4,7 +4,12 @@ export type Action =
   | { action: "switch"; id: string; filters: Filters }
   | { action: "favorite"; id: string }
   | { action: "connect" | "disconnect" | "reconnect" | "refresh" }
-  | { action: "probe"; ids: string[] };
+  | { action: "cancel-probe" }
+  | { action: "probe"; ids: string[]; confirmed?: number; force?: boolean };
+
+type ActionResult = {
+  confirm?: { servers: number; probes: number; minutes: number };
+};
 
 async function request<T>(path: string, action?: Action): Promise<T> {
   const r = await fetch(
@@ -96,7 +101,8 @@ export function useDashboard() {
     setPending(true);
     setError("");
     try {
-      await request("action", action);
+      const result = await request<ActionResult>("action", action);
+      if (result.confirm) return result.confirm;
       const latest = normalize(await request<State>("state"));
       setState(latest);
       if (action.action === "refresh") reload((v) => v + 1);

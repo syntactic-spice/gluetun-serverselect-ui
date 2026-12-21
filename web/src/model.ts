@@ -39,6 +39,7 @@ export interface Server
   hostname: string;
 }
 export interface State {
+  probe?: { done: number; total: number };
   activeId?: string;
   catalogRevision?: number;
   catalogSession?: number;

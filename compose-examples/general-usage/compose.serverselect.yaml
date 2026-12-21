@@ -16,7 +16,7 @@ services:
       AUTH_MODE: ${AUTH_MODE:-basic}
       UI_PASSWORD: ${UI_PASSWORD:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
+      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-16}
     volumes:
       - catalog:/gluetun:ro
       - state:/data

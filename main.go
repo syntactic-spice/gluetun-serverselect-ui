@@ -117,7 +117,7 @@ func main() {
 	if key == "" && !mock {
 		log.Fatal("set GLUETUN_API_KEY or GLUETUN_API_KEY_FILE")
 	}
-	concurrency, err := strconv.Atoi(env("PROBE_CONCURRENCY", "6"))
+	concurrency, err := strconv.Atoi(env("PROBE_CONCURRENCY", "16"))
 	if err != nil || concurrency < 1 || concurrency > 32 {
 		log.Fatal("PROBE_CONCURRENCY must be 1 to 32")
 	}
@@ -127,6 +127,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	app.probeContext = ctx
 	go app.poll(ctx)
 	server := http.Server{Addr: env("LISTEN_ADDR", ":8090"), Handler: auth.protect(app.routes()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	go func() {

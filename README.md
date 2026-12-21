@@ -8,7 +8,8 @@ My main use case is in a self-hosted **Tailscale VPN exit node** (similar to Mul
 ## Features
 * ✨ **Change servers** without restarting the container
 * Start/stop/reconnect VPN
-* Measure and sort servers by **latency**
+* Measure and sort servers by **latency**. **Test latency** checks all matching pages in the background. Each endpoint gets three sequential TCP connection attempts on port 443, with a two-second timeout per attempt. The dashboard shows the median of successful samples or `N/A` if all three fail. Servers sharing an IP share one set of samples. Successful measurements are cached for 15 minutes. Click an individual latency value to retest that server.
+* Tests covering more than 100 uncached servers ask for confirmation. You can cancel at any time and keep completed results. **Fastest** uses the available measurements.
 * Search, filter and sort by **city and country**
 * View connection **status**, public IP, forwarded port, VPN health, protocol
 * **Favorites** and recents
@@ -111,7 +112,7 @@ services:
       AUTH_MODE: ${AUTH_MODE:-basic}
       UI_PASSWORD: ${UI_PASSWORD:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-6}
+      PROBE_CONCURRENCY: ${PROBE_CONCURRENCY:-16}
     volumes:
       - catalog:/gluetun:ro
       - state:/data
@@ -189,7 +190,7 @@ Add these settings to the `environment` section of the `serverselect` service. C
 | `UI_PASSWORD_FILE` | Path inside the container to a file containing the basic auth password. |
 | `SERVERS_PATH` | `/gluetun`, containing `servers.json` or `servers/<provider>.json` |
 | `DATA_DIR` | `/data` in the image. State is saved atomically to `state.json`. |
-| `PROBE_CONCURRENCY` | 6 simultaneous connections, configurable from 1 through 32 |
+| `PROBE_CONCURRENCY` | 16 simultaneous connections, configurable from 1 through 32 |
 | `LISTEN_ADDR` | `:8090` inside the container |
 | `MOCK` | `false`. Enable only for an isolated demo. |
 

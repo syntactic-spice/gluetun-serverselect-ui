@@ -125,9 +125,18 @@ try {
     "Click [Test latency] first before choosing Fastest",
     { exact: true },
   );
-  await button("Test latency").click();
+  await page.locator("tbody .ms").first().click();
   await page.locator("tbody .ms").first().filter({ hasText: /ms/ }).waitFor();
   assert.ok(await latencyHint.isVisible(), "other pages are still unmeasured");
+  const [probeRequest] = await Promise.all([
+    page.waitForRequest(
+      (r) =>
+        r.url().endsWith("/api/action") && r.postDataJSON().action === "probe",
+    ),
+    button("Test latency").click(),
+  ]);
+  assert.equal(probeRequest.postDataJSON().ids.length, 21);
+  await latencyHint.waitFor({ state: "detached" });
   // Force the first matching result while viewing the second page.
   await page.evaluate(() => {
     window.savedRandom = Math.random;
@@ -152,8 +161,7 @@ try {
       true,
     );
   }
-  await button("Test latency").click();
-  await latencyHint.waitFor({ state: "detached" });
+  assert.ok(await button("Test latency").isDisabled());
   assert.equal(
     await page.locator("tbody .ms").filter({ hasText: /ms/ }).count(),
     20,
@@ -255,7 +263,6 @@ try {
   await button("Done").click();
   assert.equal(await isp.isDisabled(), true);
   await checkRandom();
-  await button("Test latency").click();
   await page.getByText("197 ms", { exact: true }).waitFor();
   if (await button("Connect").count()) {
     await button("Connect").click();
@@ -372,6 +379,59 @@ try {
   assert.equal(await page.locator("tbody tr").count(), 3);
   await page.unroute("**/api/servers");
   await page.unroute("**/api/action");
+  // Simulate a large catalog on the isolated dashboard. Keep the existing
+  // mocked state and SSE routes so no action can reach a real provider.
+  const large = Array.from({ length: 205 }, (_, i) => ({
+    ...cities[0],
+    id: String(i),
+    city: i < 200 ? "Berlin" : "Zurich",
+  }));
+  failed.status.filters = {};
+  failed.latency = {};
+  failed.error = "";
+  await page.route("**/api/servers", (route) => route.fulfill({ json: large }));
+  const probes = [];
+  await page.route("**/api/action", (route) => {
+    const action = route.request().postDataJSON();
+    probes.push(action);
+    if (action.action === "cancel-probe") delete failed.probe;
+    else if (!action.confirmed)
+      return route.fulfill({
+        json: { confirm: { servers: 200, probes: 190, minutes: 2 } },
+      });
+    else failed.probe = { done: 12, total: 200 };
+    return route.fulfill({ json: {} });
+  });
+  await page.reload();
+  await page.locator("tbody tr").first().waitFor();
+  await page.getByRole("searchbox").fill("Berlin");
+  await button("Test latency").click();
+  await page
+    .getByText(
+      "Probing 200 filtered servers can take up to 2 minutes. Add filters to reduce the count.",
+    )
+    .waitFor();
+  await button("Cancel").click();
+  assert.equal(probes.length, 1);
+  assert.deepEqual(
+    probes[0].ids,
+    large.slice(0, 200).map((r) => r.id),
+  );
+  await button("Test latency").click();
+  await button("Probe anyway").click();
+  await page.getByText("Probing 12 of 200").waitFor();
+  assert.deepEqual(probes[2], { ...probes[0], confirmed: 190 });
+  assert.ok(await button("Reconnect").isEnabled());
+  assert.ok(await button("Test latency").isDisabled());
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    320,
+  );
+  await button("Cancel").click();
+  await page.getByRole("progressbar").waitFor({ state: "detached" });
+  assert.deepEqual(probes[3], { action: "cancel-probe" });
+  await page.unroute("**/api/action");
+  await page.unroute("**/api/servers");
   await page.unroute("**/api/events");
   await page.unroute("**/api/state");
   await page.route("**/api/events", (route) => route.abort());

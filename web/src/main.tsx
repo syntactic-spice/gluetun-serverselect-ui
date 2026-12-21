@@ -95,7 +95,6 @@ const progress: Record<string, string> = {
   switch: "Switching server…",
   random: "Switching server…",
   restore: "Restoring server…",
-  probe: "Testing latency…",
   refresh: "Refreshing servers…",
   disconnect: "Disconnecting…",
   reconnect: "Reconnecting…",
@@ -224,6 +223,7 @@ function App() {
   const locked = (waiting && !recovering) || unknown;
   const rows = filterServers(servers, state, tab, query, criteria, sort, asc);
   const best = fastest(rows, latency);
+  const needsProbe = rows.some((row) => !(latency[row.id] >= 0));
   const last = Math.max(0, Math.ceil(rows.length / pageSize) - 1),
     index = Math.min(page, last);
   const shown = rows.slice(index * pageSize, (index + 1) * pageSize);
@@ -269,6 +269,16 @@ function App() {
         <Arrow size={13} />
       </button>
     );
+  }
+  async function testLatency(action: Extract<Action, { action: "probe" }>) {
+    const estimate = await send(action);
+    if (!estimate) return;
+    const { servers, probes, minutes } = estimate;
+    select({
+      action: { ...action, confirmed: probes },
+      title: "Test latency?",
+      description: `Probing ${servers.toLocaleString()} filtered servers can take up to ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Add filters to reduce the count.`,
+    });
   }
   function choose(item: Server) {
     select({
@@ -446,10 +456,10 @@ function App() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={locked || !shown.length}
-                title="Test latency for this page"
+                disabled={locked || !!state.probe || !needsProbe}
+                title="Test missing latency results across all matching pages"
                 onClick={() =>
-                  send({ action: "probe", ids: shown.map((r) => r.id) })
+                  testLatency({ action: "probe", ids: rows.map((r) => r.id) })
                 }
               >
                 <Activity />
@@ -457,6 +467,28 @@ function App() {
               </Button>
             </div>
           </div>
+          {state.probe && (
+            <div className="flex flex-wrap items-center gap-3 mb-3 text-sm">
+              <span role="status">
+                Probing {state.probe.done.toLocaleString()} of{" "}
+                {state.probe.total.toLocaleString()}
+              </span>
+              <progress
+                aria-label="Latency test progress"
+                className="min-w-12 w-12 flex-1 accent-accent"
+                max={state.probe.total}
+                value={state.probe.done}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={pending || offline}
+                onClick={() => send({ action: "cancel-probe" })}
+              >
+                Cancel
+              </Button>
+            </div>
+          )}
           <div className="tools">
             <div className="tabs">
               {(["All", "Favorites", "Recent"] as const).map((t) => (
@@ -541,7 +573,7 @@ function App() {
                   Random
                 </Button>
               </div>
-              {rows.some((row) => !(latency[row.id] >= 0)) && (
+              {needsProbe && (
                 <p>Click [Test latency] first before choosing Fastest</p>
               )}
             </div>
@@ -604,9 +636,15 @@ function App() {
                         <button
                           className="ms"
                           aria-label={`Test latency for ${title}`}
-                          title="Test this server"
-                          disabled={locked}
-                          onClick={() => send({ action: "probe", ids: [r.id] })}
+                          title="Retest this server"
+                          disabled={locked || !!state.probe}
+                          onClick={() =>
+                            testLatency({
+                              action: "probe",
+                              ids: [r.id],
+                              force: true,
+                            })
+                          }
                         >
                           {ms >= 0 ? (
                             <>
@@ -692,7 +730,11 @@ function App() {
       )}
       {selection && (
         <Modal title={selection.title} close={() => select(undefined)}>
-          <p className="host">{selection.description}</p>
+          <p
+            className={selection.action.action === "probe" ? "text-sm" : "host"}
+          >
+            {selection.description}
+          </p>
           <div className="flex gap-2 justify-end mt-6">
             <Button variant="outline" onClick={() => select(undefined)}>
               Cancel
@@ -703,15 +745,19 @@ function App() {
                 selection.action.action === "disconnect" ? "danger" : "default"
               }
               onClick={() => {
-                send(selection.action);
+                if (selection.action.action === "probe")
+                  testLatency(selection.action);
+                else send(selection.action);
                 select(undefined);
               }}
             >
-              {selection.action.action === "disconnect"
-                ? "Disconnect"
-                : selection.action.action === "reconnect"
-                  ? "Reconnect"
-                  : "Connect"}
+              {selection.action.action === "probe"
+                ? "Probe anyway"
+                : selection.action.action === "disconnect"
+                  ? "Disconnect"
+                  : selection.action.action === "reconnect"
+                    ? "Reconnect"
+                    : "Connect"}
             </Button>
           </div>
         </Modal>

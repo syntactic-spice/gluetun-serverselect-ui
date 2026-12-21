@@ -254,42 +254,89 @@ func public(ip netip.Addr) bool {
 	return ip.Zone() == "" && ip.IsGlobalUnicast() && !ip.IsPrivate() && !sharedRange.Contains(ip)
 }
 
-// Probe estimates latency via TCP handshake time. A closed or filtered port
-// means latency is unavailable, not that the VPN endpoint is offline.
-func Probe(ctx context.Context, servers []Server, concurrency int) map[string]int {
-	return probe(ctx, servers, concurrency, measure)
+const (
+	probeSamples  = 3
+	sampleTimeout = 2 * time.Second
+	ProbeTimeout  = probeSamples * sampleTimeout
+)
+
+// ProbeGroup represents one set of latency samples, even if several selectable
+// servers share its endpoint. Addresses never leave the catalog package.
+type ProbeGroup struct {
+	server Server
+	IDs    []string
 }
 
-func probe(ctx context.Context, servers []Server, concurrency int, measure func(context.Context, Server) int) map[string]int {
-	result := make(map[string]int, len(servers))
+func GroupEndpoints(servers []Server) (groups []ProbeGroup, unavailable []string) {
+	byIP := make(map[netip.Addr]int)
 	for _, s := range servers {
-		result[s.ID] = -1
+		if s.addr.IsValid() {
+			if i, found := byIP[s.addr]; found {
+				groups[i].IDs = append(groups[i].IDs, s.ID)
+				continue
+			}
+			byIP[s.addr] = len(groups)
+		} else if s.mockMS <= 0 {
+			unavailable = append(unavailable, s.ID)
+			continue
+		}
+		groups = append(groups, ProbeGroup{server: s, IDs: []string{s.ID}})
 	}
-	jobs := make(chan Server)
+	return groups, unavailable
+}
+
+// Probe reports completed results as they arrive. Cancellation must not turn
+// untested servers into cached failures.
+func Probe(ctx context.Context, groups []ProbeGroup, concurrency int, report func([]string, int)) {
+	probe(ctx, groups, concurrency, measure, report)
+}
+
+func probe(ctx context.Context, groups []ProbeGroup, concurrency int, measure func(context.Context, Server) int, report func([]string, int)) {
+	jobs := make(chan ProbeGroup)
 	var wg sync.WaitGroup
-	var mu sync.Mutex
-	for range min(len(servers), max(1, min(concurrency, 32))) {
+	for range min(len(groups), max(1, min(concurrency, 32))) {
 		wg.Go(func() {
-			for s := range jobs {
+			for job := range jobs {
 				if ctx.Err() != nil {
-					continue
+					return
 				}
-				ms := measure(ctx, s)
-				mu.Lock()
-				result[s.ID] = ms
-				mu.Unlock()
+				ms := medianLatency(ctx, job.server, measure)
+				if ctx.Err() == nil {
+					report(job.IDs, ms)
+				}
 			}
 		})
 	}
-	for _, s := range servers {
-		if ctx.Err() != nil {
-			break
+	defer wg.Wait()
+	defer close(jobs)
+	for _, job := range groups {
+		select {
+		case <-ctx.Done():
+			return
+		case jobs <- job:
 		}
-		jobs <- s
 	}
-	close(jobs)
-	wg.Wait()
-	return result
+}
+
+// Sample sequentially within each worker to keep the configured connection
+// limit independent of the number of samples. Ignore failed handshakes.
+func medianLatency(ctx context.Context, s Server, sample func(context.Context, Server) int) int {
+	var samples [probeSamples]int
+	n := 0
+	for range probeSamples {
+		if ctx.Err() != nil {
+			return -1
+		}
+		if ms := sample(ctx, s); ms >= 0 {
+			samples[n] = ms
+			n++
+		}
+	}
+	if n == 0 {
+		return -1
+	}
+	sort.Ints(samples[:n])
+	return (samples[(n-1)/2] + samples[n/2] + 1) / 2
 }
 
 func measure(ctx context.Context, s Server) int {
@@ -299,7 +346,7 @@ func measure(ctx context.Context, s Server) int {
 	if !s.addr.IsValid() {
 		return -1
 	}
-	dialer := net.Dialer{Timeout: 2 * time.Second}
+	dialer := net.Dialer{Timeout: sampleTimeout}
 	start := time.Now()
 	conn, err := dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(s.addr, 443).String())
 	if err != nil {

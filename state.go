@@ -32,16 +32,17 @@ type saved struct {
 
 type dashboard struct {
 	saved
-	ActiveID        string     `json:"activeId"`
-	CatalogSession  uint64     `json:"catalogSession"`
-	CatalogRevision uint64     `json:"catalogRevision"`
-	Status          vpn.Status `json:"status"`
-	Since           string     `json:"since"`
-	Busy            string     `json:"busy"`
-	Error           string     `json:"error"`
-	Source          string     `json:"source"`
-	Mock            bool       `json:"mock"`
-	Auth            string     `json:"auth"`
+	Probe           *probeProgress `json:"probe,omitempty"`
+	ActiveID        string         `json:"activeId"`
+	CatalogSession  uint64         `json:"catalogSession"`
+	CatalogRevision uint64         `json:"catalogRevision"`
+	Status          vpn.Status     `json:"status"`
+	Since           string         `json:"since"`
+	Busy            string         `json:"busy"`
+	Error           string         `json:"error"`
+	Source          string         `json:"source"`
+	Mock            bool           `json:"mock"`
+	Auth            string         `json:"auth"`
 }
 
 type controller interface {
@@ -51,24 +52,27 @@ type controller interface {
 }
 
 type application struct {
-	mu          sync.Mutex
-	jobs        sync.WaitGroup
-	state       dashboard
-	client      controller
-	path, file  string
-	concurrency int
-	servers     []catalog.Server
-	changed     chan struct{}
-	lastLoad    time.Time
-	restored    bool
-	pollError   string
+	mu               sync.Mutex
+	jobs             sync.WaitGroup
+	state            dashboard
+	client           controller
+	path, file       string
+	probeContext     context.Context
+	cancelProbe      context.CancelFunc
+	statusGeneration uint64
+	concurrency      int
+	servers          []catalog.Server
+	changed          chan struct{}
+	lastLoad         time.Time
+	restored         bool
+	pollError        string
 }
 
 func newApp(c controller, dir, path string, mock bool, auth string, concurrency int) (*application, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	a := &application{client: c, path: path, file: filepath.Join(dir, "state.json"), concurrency: concurrency, changed: make(chan struct{}), servers: []catalog.Server{}}
+	a := &application{probeContext: context.Background(), client: c, path: path, file: filepath.Join(dir, "state.json"), concurrency: concurrency, changed: make(chan struct{}), servers: []catalog.Server{}}
 	s := &a.state
 	s.Auth, s.Mock, s.Status.State = auth, mock, "connecting"
 	s.saved = saved{Favorites: []string{}, Recent: []string{}, History: []event{}, Latency: map[string]int{}, Measured: map[string]time.Time{}}
@@ -149,16 +153,17 @@ func (a *application) syncStatus(ctx context.Context) {
 		a.mu.Unlock()
 		return
 	}
-	generation := a.changed
+	generation := a.statusGeneration
 	a.mu.Unlock()
 	deadline, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	status, err := a.client.Status(deadline)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if generation != a.changed {
+	if generation != a.statusGeneration {
 		return
 	}
+	a.statusGeneration++
 	defer a.notify()
 	a.expire()
 	s := &a.state
@@ -175,6 +180,9 @@ func (a *application) syncStatus(ctx context.Context) {
 	a.pollError = ""
 	changed := s.Status.Provider != status.Provider || s.Status.Protocol != status.Protocol || s.Status.Transport != status.Transport
 	if changed {
+		if a.cancelProbe != nil {
+			a.cancelProbe()
+		}
 		s.CatalogSession++
 		a.restored = false
 		a.lastLoad = time.Time{}
@@ -224,7 +232,7 @@ func (a *application) syncStatus(ctx context.Context) {
 		} else if row, ok := a.lookup(s.Last); ok && !a.restored {
 			if target, ok := selectionFor(a.servers, row, status.Filters); ok {
 				a.restored = true
-				a.start("restore", row, nil, target)
+				a.start("restore", row, target)
 			}
 		}
 	}
@@ -239,8 +247,9 @@ func (a *application) lookup(id string) (catalog.Server, bool) {
 	return catalog.Server{}, false
 }
 
-func (a *application) start(action string, row catalog.Server, probes []catalog.Server, target vpn.Filters) {
+func (a *application) start(action string, row catalog.Server, target vpn.Filters) {
 	status := a.state.Status
+	a.statusGeneration++
 	a.state.Busy = action
 	a.state.Error = ""
 	a.notify()
@@ -248,12 +257,9 @@ func (a *application) start(action string, row catalog.Server, probes []catalog.
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		var err error
-		var results map[string]int
 		switch action {
 		case "switch", "restore", "random":
 			err = a.client.SwitchFiltered(ctx, target, status, action == "restore")
-		case "probe":
-			results = catalog.Probe(ctx, probes, a.concurrency)
 		default:
 			err = a.client.Control(ctx, action)
 		}
@@ -262,11 +268,6 @@ func (a *application) start(action string, row catalog.Server, probes []catalog.
 		if err != nil {
 			s.Error = err.Error()
 			a.record(action + " failed: " + s.Error)
-		} else if action == "probe" {
-			for k, v := range results {
-				s.Latency[k] = v
-				s.Measured[k] = time.Now()
-			}
 		} else if row.ID != "" {
 			s.Last = row.ID
 			recent := append([]string{row.ID}, slices.DeleteFunc(s.Recent, func(id string) bool { return id == row.ID })...)

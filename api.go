@@ -15,13 +15,15 @@ import (
 )
 
 type request struct {
-	Filters vpn.Filters `json:"filters"`
-	Action  string      `json:"action"`
-	ID      string      `json:"id"`
-	IDs     []string    `json:"ids"`
-	Country string      `json:"country"`
-	Region  string      `json:"region"`
-	City    string      `json:"city"`
+	Confirmed int         `json:"confirmed"`
+	Force     bool        `json:"force"`
+	Filters   vpn.Filters `json:"filters"`
+	Action    string      `json:"action"`
+	ID        string      `json:"id"`
+	IDs       []string    `json:"ids"`
+	Country   string      `json:"country"`
+	Region    string      `json:"region"`
+	City      string      `json:"city"`
 }
 
 func (a *application) routes() http.Handler {
@@ -95,12 +97,18 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if q.Action == "cancel-probe" {
+		if a.cancelProbe != nil {
+			a.cancelProbe()
+		}
+		io.WriteString(w, "{}")
+		return
+	}
 	if a.state.Busy != "" {
 		fail(409, "An operation is already running")
 		return
 	}
 	var row catalog.Server
-	var probes []catalog.Server
 	switch q.Action {
 	case "favorite", "switch":
 		var ok bool
@@ -143,23 +151,8 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "probe":
-		if len(q.IDs) == 0 || len(q.IDs) > 100 {
-			fail(400, "Select 1–100 servers")
-			return
-		}
-		ids := map[string]bool{}
-		for _, id := range q.IDs {
-			ids[id] = true
-		}
-		for _, s := range a.servers {
-			if ids[s.ID] {
-				probes = append(probes, s)
-			}
-		}
-		if len(probes) != len(ids) {
-			fail(400, "Unknown server")
-			return
-		}
+		a.requestProbe(w, q, fail)
+		return
 	case "connect", "disconnect", "reconnect", "refresh":
 	default:
 		fail(400, "Unknown action")
@@ -174,7 +167,7 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.start(q.Action, row, probes, target)
+	a.start(q.Action, row, target)
 	w.WriteHeader(http.StatusAccepted)
 	io.WriteString(w, "{}")
 }

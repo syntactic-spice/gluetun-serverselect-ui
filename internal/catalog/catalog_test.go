@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -99,7 +100,17 @@ func TestProbe(t *testing.T) {
 	if err != nil || source != "Mock" || len(servers) < 10 {
 		t.Fatalf("%v %s", err, source)
 	}
-	got := Probe(t.Context(), servers, 3)
+	groups, _ := GroupEndpoints(servers)
+	var mu sync.Mutex
+	got := make(map[string]int)
+	report := func(ids []string, ms int) {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, id := range ids {
+			got[id] = ms
+		}
+	}
+	Probe(t.Context(), groups, 3, report)
 	for _, s := range servers {
 		if got[s.ID] <= 0 {
 			t.Fatal("missing mock measurement")
@@ -107,21 +118,23 @@ func TestProbe(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if Probe(ctx, servers, 1)[servers[0].ID] != -1 {
+	clear(got)
+	Probe(ctx, groups, 1, report)
+	if len(got) != 0 {
 		t.Fatal("canceled probe")
 	}
-	if Probe(t.Context(), []Server{{ID: "offline"}}, 0)["offline"] != -1 {
+	if _, missing := GroupEndpoints([]Server{{ID: "offline"}}); len(missing) != 1 || missing[0] != "offline" {
 		t.Fatal("no address")
 	}
 	var active atomic.Int32
-	got = probe(t.Context(), servers, 3, func(context.Context, Server) int {
+	probe(t.Context(), groups, 3, func(context.Context, Server) int {
 		if active.Add(1) > 3 {
 			t.Error("concurrency exceeded")
 		}
 		defer active.Add(-1)
 		time.Sleep(time.Millisecond)
 		return 42
-	})
+	}, report)
 	for _, s := range servers {
 		if got[s.ID] != 42 {
 			t.Fatal("missing result")
@@ -192,5 +205,54 @@ func TestBundledSelectionMetadata(t *testing.T) {
 	rows, _, err = Load("", "custom", "wireguard", false)
 	if err != nil || rows == nil || len(rows) != 0 {
 		t.Fatalf("custom provider: %+v %v", rows, err)
+	}
+}
+
+func TestSharedEndpointProbe(t *testing.T) {
+	ip := netip.MustParseAddr("1.1.1.1")
+	groups, _ := GroupEndpoints([]Server{{ID: "a", addr: ip}, {ID: "b", addr: ip}})
+	if len(groups) != 1 || len(groups[0].IDs) != 2 {
+		t.Fatal("expected one probe for two servers")
+	}
+	var calls, results int
+	probe(t.Context(), groups, 1, func(context.Context, Server) int { calls++; return 7 }, func(ids []string, ms int) {
+		if ms != 7 {
+			t.Error("unexpected measurement")
+		}
+		results += len(ids)
+	})
+	if calls != 3 || results != 2 {
+		t.Fatal("shared endpoint must report both rows from a single set of samples")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	probe(ctx, groups, 1, func(context.Context, Server) int { cancel(); return -1 }, func([]string, int) { t.Error("cached canceled probe") })
+}
+
+func TestMedianLatency(t *testing.T) {
+	for _, tt := range []struct {
+		samples [3]int
+		want    int
+	}{
+		{[3]int{800, 17, 19}, 19},
+		{[3]int{15, -1, 20}, 18},
+		{[3]int{-1, 27, -1}, 27},
+		{[3]int{-1, -1, -1}, -1},
+	} {
+		calls := 0
+		got := medianLatency(t.Context(), Server{}, func(context.Context, Server) int {
+			calls++
+			return tt.samples[calls-1]
+		})
+		if calls != 3 || got != tt.want {
+			t.Errorf("samples %v: got %d from %d attempts, want %d", tt.samples, got, calls, tt.want)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	medianLatency(ctx, Server{}, func(context.Context, Server) int { calls++; cancel(); return 20 })
+	if calls != 1 {
+		t.Fatal("continued sampling after cancellation")
 	}
 }
