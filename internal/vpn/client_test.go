@@ -1,7 +1,9 @@
 package vpn
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -120,7 +122,7 @@ func TestRetryRollback(t *testing.T) {
 			})
 			c.attempt, c.poll = 40*time.Millisecond, time.Millisecond
 			err := c.SwitchFiltered(t.Context(), Filters{Cities: []string{"Paris"}, PremiumOnly: true, SecureCoreOnly: true, PortForwardOnly: true}, Status{Provider: "windscribe", Protocol: "wireguard"}, false)
-			if err == nil || !strings.Contains(err.Error(), "public IP") || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || !mock.cfg.Provider.Selection.equal(initial) || mock.state != state {
+			if err == nil || !strings.Contains(err.Error(), "public IP") || !strings.Contains(err.Error(), "previous selection restored") || writes != 2 || !mock.cfg.Provider.Selection.Equal(initial) || mock.state != state {
 				t.Fatalf("rollback: %v, %d writes, %s, %+v", err, writes, mock.state, mock.cfg.Provider.Selection.Filters)
 			}
 		})
@@ -285,7 +287,7 @@ func TestSwitchRefusesStaleCatalog(t *testing.T) {
 		{"other", "openvpn", "tcp"}, {"windscribe", "wireguard", ""}, {"windscribe", "openvpn", "udp"},
 	} {
 		err := c.SwitchFiltered(t.Context(), Filters{Hostnames: []string{"new.example"}}, Status{Provider: id.provider, Protocol: id.protocol, Transport: id.transport}, false)
-		if err == nil || !mock.cfg.Provider.Selection.equal(Filters{}) {
+		if err == nil || !mock.cfg.Provider.Selection.Equal(Filters{}) {
 			t.Fatalf("stale catalog %+v accepted: %v", id, err)
 		}
 	}
@@ -301,7 +303,7 @@ func TestSwitchCityThenClear(t *testing.T) {
 			t.Fatal(err)
 		}
 		status, err := c.Status(t.Context())
-		if err != nil || !status.Filters.equal(target) || status.Selection != target.selection() {
+		if err != nil || !status.Filters.Equal(target) || status.Selection != target.selection() {
 			t.Fatalf("wrong filters after switch: %+v, %v", status, err)
 		}
 	}
@@ -363,5 +365,18 @@ func TestRandomRestartsWhenFiltersUnchanged(t *testing.T) {
 	}
 	if strings.Join(writes, ",") != "/v1/vpn/status,/v1/vpn/status,/v1/vpn/settings,/v1/vpn/status,/v1/vpn/status" {
 		t.Fatalf("unexpected writes: %v", writes)
+	}
+}
+
+func TestStartupTimeoutClassification(t *testing.T) {
+	c := New("", "", true)
+	c.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) { return nil, r.Context().Err() })
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	for _, running := range []bool{true, false} {
+		err := c.verify(ctx, running, false)
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrStartupTimeout) != running {
+			t.Fatalf("running=%t: %v", running, err)
+		}
 	}
 }

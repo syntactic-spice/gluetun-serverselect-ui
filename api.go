@@ -14,15 +14,16 @@ import (
 )
 
 type request struct {
-	Confirmed int         `json:"confirmed"`
-	Force     bool        `json:"force"`
-	Filters   vpn.Filters `json:"filters"`
-	Action    string      `json:"action"`
-	ID        string      `json:"id"`
-	IDs       []string    `json:"ids"`
-	Country   string      `json:"country"`
-	Region    string      `json:"region"`
-	City      string      `json:"city"`
+	RestoreOnStartup *bool       `json:"restoreOnStartup"`
+	Confirmed        int         `json:"confirmed"`
+	Force            bool        `json:"force"`
+	Filters          vpn.Filters `json:"filters"`
+	Action           string      `json:"action"`
+	ID               string      `json:"id"`
+	IDs              []string    `json:"ids"`
+	Country          string      `json:"country"`
+	Region           string      `json:"region"`
+	City             string      `json:"city"`
 }
 
 func (a *application) routes() http.Handler {
@@ -49,6 +50,10 @@ func (a *application) snapshot() ([]byte, <-chan struct{}) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.state
+	if s.RestoreOnStartup && s.Previous.compatible(s) && s.Previous.Filters.Equal(s.Status.Filters) {
+		s.Browse = s.Previous.Browse
+	}
+	s.Previous = nil
 	if a.pollError != "" {
 		s.Error = a.pollError
 	}
@@ -110,6 +115,24 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 	var row catalog.Server
 	var target vpn.Filters
 	switch q.Action {
+	case "settings":
+		if q.RestoreOnStartup == nil {
+			fail(400, "Missing startup preference")
+			return
+		}
+		old := a.state.RestoreOnStartup
+		a.state.RestoreOnStartup = *q.RestoreOnStartup
+		if err := a.save(); err != nil {
+			a.state.RestoreOnStartup = old
+			fail(500, "Could not save settings")
+			return
+		}
+		if !a.state.RestoreOnStartup {
+			a.restorePending = false
+		}
+		a.notify()
+		io.WriteString(w, "{}")
+		return
 	case "favorite", "switch":
 		var ok bool
 		row, ok = a.lookup(q.ID)
@@ -160,7 +183,9 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 		fail(400, "Unknown action")
 		return
 	}
+	var browse *vpn.Filters
 	if row.ID != "" {
+		browse = &q.Filters
 		var ok bool
 		target, ok = selectionFor(a.servers, row, q.Filters)
 		if !ok {
@@ -168,7 +193,7 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	a.start(q.Action, row, target)
+	a.start(q.Action, row, target, browse)
 	w.WriteHeader(http.StatusAccepted)
 	io.WriteString(w, "{}")
 }

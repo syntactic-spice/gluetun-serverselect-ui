@@ -11,3 +11,4 @@ tailscale-state/
 *.log
 coverage/
 /todo.txt
+/.codex-attachments/

@@ -106,7 +106,7 @@ func TestRandomReplacesPinAndSurvivesRestart(t *testing.T) {
 	if len(f.Hostnames) != 0 || len(f.Names) != 0 || len(f.Numbers) != 0 || !slices.Equal(f.Regions, []string{"Netherlands"}) || a.state.Last != "" {
 		t.Fatalf("random pinned a server: %+v", a.state)
 	}
-	if b := demo(t, dir); b.state.Last != "" || b.restored {
+	if b := demo(t, dir); b.state.Last != "" || b.restorePending {
 		t.Fatal("restored old pin after restart")
 	}
 	post(t, a, `{"action":"random","filters":{"free_only":true}}`, 202)

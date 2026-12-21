@@ -4,8 +4,6 @@ name: gluetun-tailscale-direct
 
 services:
   gluetun:
-    # Includes Gluetun #3485, which prevents cancelled startup checks from
-    # restarting the VPN during server changes.
     image: qmcgaw/gluetun:3.41.4-rc2
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
@@ -29,8 +27,6 @@ services:
     environment:
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
       VPN_TYPE: ${VPN_TYPE:-wireguard}
-      SERVER_REGIONS: ${SERVER_REGIONS:-}
-      SERVER_CITIES: ${SERVER_CITIES:-}
       VPN_INTERFACE: tun0
       WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
       WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
@@ -38,6 +34,14 @@ services:
       OPENVPN_USER: ${OPENVPN_USER:-}
       OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
       UPDATER_PERIOD: 480h
+      # When Gluetun's filters are enabled, they serve as initial settings for the filter UI
+      # Check available filters for your provider here:
+      # https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers
+      # You can just leave them out:
+      #
+      # SERVER_COUNTRIES: Netherlands,Singapore
+      # SERVER_CITIES:
+      # ...
     configs:
       - source: forwarding
         target: /iptables/post-rules.txt
@@ -140,6 +144,7 @@ configs:
       iptables -I FORWARD -i tun0 -o eth0 -d ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
       iptables -t nat -A POSTROUTING -s ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 -o tun0 -j MASQUERADE
       iptables -I INPUT -i eth0 -s ${EXIT_NETWORK_PREFIX:-10.203.247}.3/32 -p tcp --dport 8000 -j DROP
+  # Add permissions to allow the ui container to control Gluetun via the API KEY
   control:
     content: |
       [[roles]]

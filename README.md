@@ -1,6 +1,6 @@
 # Gluetun ServerSelect WebUI
 
-A container that provides a server picker UI for a single [Gluetun](https://github.com/passteque/gluetun) instance. Shows only the servers available for the configured VPN provider. Other WebUIs didn't give me a way to switch servers. You can use it wherever you use Gluetun.
+A webUI for [Gluetun](https://github.com/passteque/gluetun) that allows you to switch servers. Shows only the servers available for the configured VPN provider. You can use it anywhere you use Gluetun.
 
 My main use case is in a self-hosted **Tailscale VPN exit node** (similar to Mullvad exit nodes, but with a different provider) so internet traffic can still go through a VPN when connected to tailnet. I've also provided that setup [as an example](#example-tailscale-vpn-exit-node-setup).
 
@@ -37,12 +37,8 @@ These are assumed to be two separate compose projects (your gluetun project + se
 
 * Recommend `gluetun:3.41.4-rc2` or later, since it fixes [this bug](https://github.com/passteque/gluetun/pull/3485)
 * Attach to the same docker network as your Gluetun instance
-* Use a shared volume/mount for the server catalog (`/gluetun` inside your gluetun container)
-* Set optional server filters on Gluetun only. See the [provider settings](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers) for supported values.
-
-ServerSelect opens with Gluetun’s current filters, which can include a specific hostname or city from a previous switch. Use **Clear all** to browse the full catalog for the configured provider and protocol. Available filters depend on the catalog. Editing them only changes the list until you select a server. Your filters stay in place while you browse, even after switching.
-
-Anyone with dashboard access can override these defaults, including plan filters such as `FREE_ONLY`. Your VPN account still needs access to the selected server. A failed switch triggers an attempt to restore the previous selection.
+* Use a shared volume for the server catalog (`/gluetun` inside your gluetun container)
+* If Gluetun's filter variables (e.g. `SERVER_COUNTRIES`, see [here](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers)) are enabled, ServerSelect uses them as default filters on startup. You can override them in the filters UI or use **Clear all** to show the full catalog for your provider
 
 |  `.env` file: |
 | :---: |
@@ -76,9 +72,6 @@ TRUSTED_PROXIES=
 VPN_SERVICE_PROVIDER=windscribe
 # VPN_TYPE = wireguard|openvpn
 VPN_TYPE=wireguard
-# Optional Gluetun defaults, e.g. Netherlands,Germany and Amsterdam,Berlin
-SERVER_REGIONS=
-SERVER_CITIES=
 WIREGUARD_PRIVATE_KEY=
 WIREGUARD_PRESHARED_KEY=
 WIREGUARD_ADDRESSES=
@@ -137,8 +130,6 @@ name: gluetun
 
 services:
   gluetun:
-    # Includes Gluetun #3485, which prevents cancelled startup checks from
-    # restarting the VPN during server changes.
     image: qmcgaw/gluetun:3.41.4-rc2
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
@@ -153,14 +144,20 @@ services:
     environment:
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
       VPN_TYPE: ${VPN_TYPE:-wireguard}
-      SERVER_REGIONS: ${SERVER_REGIONS:-}
-      SERVER_CITIES: ${SERVER_CITIES:-}
       WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
       WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
       WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
       OPENVPN_USER: ${OPENVPN_USER:-}
       OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
       UPDATER_PERIOD: 480h
+      # When Gluetun's filters are enabled, they serve as initial settings for the filter UI
+      # Check available filters for your provider here:
+      # https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers
+      # You can just leave them out:
+      #
+      # SERVER_COUNTRIES: Netherlands,Singapore
+      # SERVER_CITIES:
+      # ...
     configs:
       - source: control
         target: /gluetun/auth/config.toml
@@ -185,7 +182,7 @@ Add these settings to the `environment` section of the `serverselect` service. C
 
 | Setting | Default or purpose |
 | --- | --- |
-| `GLUETUN_API_KEY_FILE` | Path inside the container to a file containing the Gluetun API key (e.g. if using docker secrets instead of env var). |
+| `GLUETUN_API_KEY_FILE` | Path inside the container to a file containing the Gluetun API key (e.g. if using docker secrets instead of .env var). |
 | `UI_PASSWORD_FILE` | Path inside the container to a file containing the basic auth password. |
 | `SERVERS_PATH` | `/gluetun`, containing `servers.json` or `servers/<provider>.json` |
 | `DATA_DIR` | `/data` in the image. State is saved atomically to `state.json`. |
@@ -193,12 +190,27 @@ Add these settings to the `environment` section of the `serverselect` service. C
 | `LISTEN_ADDR` | `:8090` inside the container |
 | `MOCK` | `false`. Enable only for an isolated demo. |
 
-The UI polls Gluetun every five seconds and streams changes to the browser. If the containers are restarted, Gluetun is automatically switched to the last remembered connection.
 
 See [security and reverse proxy setup](SECURITY.md).
 
 ## Example: Tailscale VPN exit node setup
 See [here](compose-examples/tailscale-exitnode) for step-by-step instructions.
+
+## More details and screenshots
+The UI polls Gluetun every five seconds and streams changes to the browser. By default, ServerSelect leaves Gluetun’s settings unchanged at startup. Enable **Restore previous server/filters on startup** in Settings to reapply the last successful selection when ServerSelect starts or detects Gluetun coming back online. *Random* restores the applied filters and lets Gluetun choose the server.
+
+| Settings |
+| :---: |
+| ![Settings with startup restoration turned off](assets/settings.png) |
+
+| Random |
+| :---: |
+| ![Random confirmation for three matching servers](assets/random.png) |
+
+| Activity log |
+| :---: |
+| ![Activity log showing VPN connection changes](assets/activity.png) |
+
 ## Try the UI demo
 
 With [mise](https://mise.jdx.dev/) installed, review and trust the project configuration, then run

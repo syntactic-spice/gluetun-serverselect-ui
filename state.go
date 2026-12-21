@@ -21,16 +21,33 @@ type event struct {
 	Message string `json:"message"`
 }
 
+type savedSelection struct {
+	// Keep the user's list separate from the selectors added to pin a row.
+	Browse    *vpn.Filters `json:"browse,omitempty"`
+	Provider  string       `json:"provider"`
+	Protocol  string       `json:"protocol"`
+	Transport string       `json:"transport"`
+	Mock      bool         `json:"mock"`
+	Filters   vpn.Filters  `json:"filters"`
+}
+
 type saved struct {
-	Favorites []string             `json:"favorites"`
-	Recent    []string             `json:"recent"`
-	History   []event              `json:"history"`
-	Latency   map[string]int       `json:"latency"`
-	Measured  map[string]time.Time `json:"measured"`
-	Last      string               `json:"last"`
+	RestoreOnStartup bool                 `json:"restoreOnStartup"`
+	Previous         *savedSelection      `json:"previous,omitempty"`
+	Favorites        []string             `json:"favorites"`
+	Recent           []string             `json:"recent"`
+	History          []event              `json:"history"`
+	Latency          map[string]int       `json:"latency"`
+	Measured         map[string]time.Time `json:"measured"`
+	Last             string               `json:"last"`
+}
+
+func (p *savedSelection) compatible(s dashboard) bool {
+	return p != nil && p.Provider == s.Status.Provider && p.Protocol == s.Status.Protocol && p.Transport == s.Status.Transport && p.Mock == s.Mock
 }
 
 type dashboard struct {
+	Browse *vpn.Filters `json:"browse,omitempty"`
 	saved
 	Probe           *probeProgress `json:"probe,omitempty"`
 	ActiveID        string         `json:"activeId"`
@@ -65,8 +82,10 @@ type application struct {
 	servers          []catalog.Server
 	changed          chan struct{}
 	lastLoad         time.Time
-	restored         bool
+	restorePending   bool
+	controlOffline   bool
 	pollError        string
+	startupTimeout   bool
 }
 
 func newApp(c controller, dir, path string, mock bool, auth string, concurrency int) (*application, error) {
@@ -85,6 +104,7 @@ func newApp(c controller, dir, path string, mock bool, auth string, concurrency 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	a.restorePending = s.RestoreOnStartup && s.Previous != nil
 	a.expire()
 	return a, nil
 }
@@ -115,6 +135,7 @@ func (a *application) save() error {
 func (a *application) persist() {
 	if err := a.save(); err != nil {
 		log.Printf("cannot save state.json: %v", err)
+		a.startupTimeout = false
 		a.state.Error = "Cannot save state.json. Check data directory permissions."
 	}
 }
@@ -169,6 +190,12 @@ func (a *application) syncStatus(ctx context.Context) {
 	a.expire()
 	s := &a.state
 	if err != nil {
+		// Losing the control API can indicate a Gluetun restart. A failed
+		// public IP lookup alone is not a restart.
+		if status.Provider == "" {
+			a.controlOffline = true
+			a.restorePending = s.RestoreOnStartup && s.Previous != nil
+		}
 		a.pollError = err.Error()
 		s.Status.Healthy = false
 		s.Status.State = "unknown"
@@ -179,13 +206,19 @@ func (a *application) syncStatus(ctx context.Context) {
 		return
 	}
 	a.pollError = ""
+	// A healthy tunnel resolves a pending startup timeout. It cannot tell us
+	// whether a switch succeeded or rolled back to a different server.
+	if a.startupTimeout && status.State == "connected" && status.Healthy && status.IP != "" {
+		a.startupTimeout = false
+		s.Error = ""
+	}
 	changed := s.Status.Provider != status.Provider || s.Status.Protocol != status.Protocol || s.Status.Transport != status.Transport
-	if changed {
+	if changed || a.controlOffline {
+		a.controlOffline = false
 		if a.cancelProbe != nil {
 			a.cancelProbe()
 		}
 		s.CatalogSession++
-		a.restored = false
 		a.lastLoad = time.Time{}
 		a.servers = []catalog.Server{}
 		s.Source = ""
@@ -236,18 +269,42 @@ func (a *application) syncStatus(ctx context.Context) {
 		}
 	}
 	s.Status = status
-	// An automatic restore may narrow Gluetun's current defaults but only an
-	// explicit switch should override a conflicting location or plan.
-	if s.Last != "" && status.State == "connected" {
-		if s.ActiveID == s.Last {
-			a.restored = false
-		} else if row, ok := a.lookup(s.Last); ok && !a.restored {
-			if target, ok := selectionFor(a.servers, row, status.Filters); ok {
-				a.restored = true
-				a.start("restore", row, target)
-			}
-		}
+	a.restoreSelection()
+}
+
+// Called under the application lock. Consume each startup once so that later
+// edits through the Gluetun API remain in effect.
+func (a *application) restoreSelection() {
+	s := &a.state
+	if !a.restorePending {
+		return
 	}
+	status, prev := s.Status, s.Previous
+	if status.State == "disconnected" || !s.RestoreOnStartup || prev == nil {
+		a.restorePending = false
+		return
+	}
+	if !status.Running || len(a.servers) == 0 {
+		return
+	}
+	a.restorePending = false
+	if !prev.compatible(*s) || prev.Filters.Equal(status.Filters) {
+		return
+	}
+	var row catalog.Server
+	var target vpn.Filters
+	var ok bool
+	if s.Last == "" {
+		target, ok = randomFilters(a.servers, prev.Filters, nil)
+	} else if row, ok = a.lookup(s.Last); ok {
+		target, ok = selectionFor(a.servers, row, prev.Filters)
+	}
+	if !ok {
+		a.record("Skipped startup restore because the selection is no longer available")
+		a.persist()
+		return
+	}
+	a.start("restore", row, target, nil)
 }
 
 func (a *application) lookup(id string) (catalog.Server, bool) {
@@ -259,10 +316,14 @@ func (a *application) lookup(id string) (catalog.Server, bool) {
 	return catalog.Server{}, false
 }
 
-func (a *application) start(action string, row catalog.Server, target vpn.Filters) {
+func (a *application) start(action string, row catalog.Server, target vpn.Filters, browse *vpn.Filters) {
 	status := a.state.Status
 	a.statusGeneration++
+	if action != "restore" && action != "refresh" {
+		a.restorePending = false
+	}
 	a.state.Busy = action
+	a.startupTimeout = false
 	a.state.Error = ""
 	a.notify()
 	a.jobs.Go(func() {
@@ -279,17 +340,24 @@ func (a *application) start(action string, row catalog.Server, target vpn.Filter
 		}
 		a.mu.Lock()
 		s := &a.state
+		if err == nil && (action == "switch" || action == "random") {
+			s.Previous = &savedSelection{Browse: browse, Provider: status.Provider, Protocol: status.Protocol, Transport: status.Transport, Mock: s.Mock, Filters: target}
+			s.Last = row.ID
+		}
+		if action == "restore" {
+			s.CatalogSession++
+		}
 		if err != nil {
 			s.Error = err.Error()
+			a.startupTimeout = (action == "connect" || action == "reconnect") && errors.Is(err, vpn.ErrStartupTimeout)
 			a.record(action + " failed: " + s.Error)
+		} else if action == "restore" {
+			s.Since = now()
+			a.record("Restored previous server selection")
 		} else if action == "random" {
-			// Keeping a saved pin would silently undo Random on the next poll.
-			s.Last = ""
-			a.restored = false
 			s.Since = now()
 			a.record("Connected using Gluetun server selection")
 		} else if row.ID != "" {
-			s.Last = row.ID
 			recent := append([]string{row.ID}, slices.DeleteFunc(s.Recent, func(id string) bool { return id == row.ID })...)
 			s.Recent = recent[:min(len(recent), 12)]
 			s.Since = now()

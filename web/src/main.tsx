@@ -18,6 +18,7 @@ import {
   RefreshCw,
   RotateCw,
   Search,
+  Settings,
   ShieldCheck,
   ShieldOff,
   Shuffle,
@@ -141,6 +142,7 @@ function App() {
   const [sort, setSort] = useState<Sort | null>(null);
   const [asc, setAsc] = useState(true);
   const [page, setPage] = useState(0);
+  const [settings, setSettings] = useState(false);
   const [history, setHistory] = useState(false);
   const [selection, select] = useState<{
     action: Action;
@@ -155,10 +157,11 @@ function App() {
   if (
     state?.status.provider &&
     state.status.protocol &&
+    state.busy !== "restore" &&
     defaultsFor !== session
   ) {
     setDefaultsFor(session);
-    setCriteria(state.status.filters ?? {});
+    setCriteria(state.browse ?? state.status.filters ?? {});
     setQuery("");
     setTab("All");
     select(undefined);
@@ -184,6 +187,16 @@ function App() {
           >
             <History />
             <span className="hide-mobile">Activity</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="Settings"
+            title="Settings"
+            disabled={!state}
+            onClick={() => setSettings(true)}
+          >
+            <Settings />
           </Button>
           <Button
             variant="outline"
@@ -574,7 +587,8 @@ function App() {
                             ? rows.map((row) => row.id)
                             : undefined,
                       },
-                      title: "Let Gluetun choose a server?",
+                      title:
+                        "Let Gluetun choose automatically using selected filters?",
                       description:
                         rows.length === 1
                           ? "Only one server matches the current filters. Gluetun will use it on each connection."
@@ -724,6 +738,33 @@ function App() {
         </section>
         <footer>Server list · {state.source || "Unknown source"}</footer>
       </main>
+      {settings && (
+        <Modal title="Settings" close={() => setSettings(false)}>
+          <label className="flex items-center justify-between gap-4 font-bold text-sm">
+            Restore previous server/filters on startup
+            <input
+              type="checkbox"
+              role="switch"
+              className="restore-switch"
+              aria-describedby="restore-help"
+              checked={state.restoreOnStartup}
+              disabled={pending || !!busy || offline}
+              onChange={(e) =>
+                send({ action: "settings", restoreOnStartup: e.target.checked })
+              }
+            />
+          </label>
+          <p id="restore-help" className="mt-2 text-sm text-(--muted)">
+            When off, startup settings default to what is configured in the
+            Gluetun container
+          </p>
+          {error && (
+            <p role="alert" className="mt-3 text-sm text-danger">
+              {error}
+            </p>
+          )}
+        </Modal>
+      )}
       {history && (
         <Modal title="Activity" close={() => setHistory(false)}>
           {!sortedHistory.length && <p>No recent activity.</p>}

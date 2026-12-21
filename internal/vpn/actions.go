@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// ErrStartupTimeout identifies a wait that a later healthy poll can resolve.
+var ErrStartupTimeout = errors.New("timed out waiting for VPN startup")
+
 func (c *Client) wait(ctx context.Context, ready func() (bool, error)) error {
 	for {
 		ok, err := ready()
@@ -64,6 +67,9 @@ func (c *Client) verify(ctx context.Context, running, recoverStopped bool) error
 		return validIP(ip.IP), nil
 	})
 	if errors.Is(err, context.DeadlineExceeded) {
+		if running {
+			return fmt.Errorf("%w (%s): %w", ErrStartupTimeout, waitingFor, err)
+		}
 		return fmt.Errorf("timed out waiting for %s: %w", waitingFor, err)
 	}
 	return err
@@ -151,7 +157,7 @@ func (c *Client) apply(ctx context.Context, id catalogIdentity, desired Filters,
 		}
 		known = &current
 	}
-	if !known.equal(desired) {
+	if !known.Equal(desired) {
 		patch := map[string]any{"provider": map[string]any{"server_selection": desired.normalized()}}
 		if err := c.call(ctx, "vpn/settings", patch, nil); err != nil {
 			return fmt.Errorf("applying server filters: %w", err)
@@ -160,7 +166,7 @@ func (c *Client) apply(ctx context.Context, id catalogIdentity, desired Filters,
 		if err != nil {
 			return fmt.Errorf("checking server filters: %w", err)
 		}
-		if !current.equal(desired) {
+		if !current.Equal(desired) {
 			return errors.New("Gluetun did not apply the requested server filters")
 		}
 	}
@@ -185,7 +191,8 @@ func rejected(err error) bool {
 // SwitchFiltered retries once and restores the original multi-value filters on failure.
 // Rollback has its own deadline so that closing the browser cannot abort it.
 func (c *Client) SwitchFiltered(ctx context.Context, target Filters, observed Status, restore bool) error {
-	if target.selection() == (Selection{}) {
+	// Restoring Random also permits feature-only or empty filters.
+ if !restore && target.selection() == (Selection{}) {
 		return errors.New("choose a server or location")
 	}
 	return c.switchSettings(ctx, target, observed, restore, false)
@@ -210,12 +217,12 @@ func (c *Client) switchSettings(ctx context.Context, target Filters, observed St
 	}
 	// An automatic restore must yield to an external configuration change
 	// or disconnect since the dashboard's last successful poll.
-	if restore && (state != "running" || !previous.equal(observed.Filters)) {
+	if restore && (state != "running" || !previous.Equal(observed.Filters)) {
 		return errors.New("skipped restore because Gluetun settings or state changed")
 	}
 	// Gluetun ignores unchanged settings, so explicitly reconnect for a
 	// fresh choice when Random is repeated with the same filters.
-	if random && previous.equal(target) {
+	if random && previous.Equal(target) {
 		if state != "stopped" {
 			err = c.setRunning(ctx, false)
 		}

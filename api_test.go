@@ -58,6 +58,7 @@ func TestWorkflow(t *testing.T) {
 		t.Fatal("disconnected status")
 	}
 	post(t, a, `{"action":"connect"}`, 202)
+	post(t, a, `{"action":"settings","restoreOnStartup":true}`, 200)
 	b := demo(t, dir)
 	if b.state.Status.Hostname != target.Hostname || b.state.Favorites[0] != target.ID || b.state.Recent[0] != target.ID || !b.state.Status.Healthy {
 		t.Fatalf("not restored: %+v", b.state)
@@ -111,5 +112,45 @@ func TestRejectCorruptState(t *testing.T) {
 	}
 	if _, err := newApp(nil, dir, "", true, "none", 1); err == nil {
 		t.Fatal("accepted corrupt state")
+	}
+}
+
+type timedOutControl struct {
+	controller
+	status vpn.Status
+}
+
+func (c *timedOutControl) Control(context.Context, string) error {
+	return fmt.Errorf("%w: %w", vpn.ErrStartupTimeout, context.DeadlineExceeded)
+}
+
+func (c *timedOutControl) Status(context.Context) (vpn.Status, error) {
+	return c.status, nil
+}
+
+func TestLateConnectionClearsOnlyStartupTimeout(t *testing.T) {
+	for _, action := range []string{"connect", "reconnect", "refresh"} {
+		t.Run(action, func(t *testing.T) {
+			a := demo(t, t.TempDir())
+			healthy := a.state.Status
+			c := &timedOutControl{controller: a.client, status: healthy}
+			a.client = c
+			c.status.State, c.status.IP, c.status.Healthy = "connecting", "", false
+			post(t, a, fmt.Sprintf(`{"action":%q}`, action), 202)
+			if a.state.Error == "" {
+				t.Fatal("missing timeout during startup")
+			}
+			c.status = healthy
+			a.syncStatus(t.Context())
+			if (a.state.Error != "") != (action == "refresh") {
+				t.Fatalf("wrong banner after recovery: %q", a.state.Error)
+			}
+			for _, event := range a.state.History {
+				if strings.HasPrefix(event.Message, action+" failed:") {
+					return
+				}
+			}
+			t.Fatal("failure missing from activity")
+		})
 	}
 }

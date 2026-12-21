@@ -550,6 +550,34 @@ dialog {
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+.restore-switch {
+  appearance: none;
+  flex: none;
+  width: 42px;
+  height: 24px;
+  padding: 3px;
+  border-radius: 20px;
+  background: var(--muted);
+  box-shadow: var(--shadow-small);
+}
+.restore-switch::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--panel);
+  transition: transform 150ms;
+}
+.restore-switch:checked {
+  background: var(--accent);
+}
+.restore-switch:checked::before {
+  transform: translateX(18px);
+}
+.restore-switch:disabled {
+  opacity: 0.6;
+}
 dialog::backdrop {
   background: #141515b8;
 }
@@ -635,6 +663,14 @@ dialog::backdrop {
   header button[aria-label="Activity history"] {
     width: 34px;
     padding: 0;
+  }
+}
+@media (max-width: 380px) {
+  header .wrap > div:last-child {
+    gap: 3px;
+  }
+  header .demo {
+    padding-inline: 4px;
   }
 }
 @media (max-width: 570px) {

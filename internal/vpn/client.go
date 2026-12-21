@@ -28,6 +28,7 @@ type Selection struct {
 }
 
 type Status struct {
+	Running   bool      `json:"-"`
 	Provider  string    `json:"provider"`
 	Protocol  string    `json:"protocol"`
 	State     string    `json:"state"`
@@ -109,7 +110,7 @@ func (f Filters) normalized() Filters {
 	return f
 }
 
-func (f Filters) equal(other Filters) bool {
+func (f Filters) Equal(other Filters) bool {
 	return reflect.DeepEqual(f.normalized(), other.normalized())
 }
 
@@ -248,6 +249,7 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	case "stopped", "crashed":
 		s.State = "disconnected"
 	case "running":
+		s.Running = true
 		var ip publicIP
 		if err := c.call(ctx, "publicip/ip", nil, &ip); err != nil {
 			return s, err

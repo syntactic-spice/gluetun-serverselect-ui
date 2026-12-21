@@ -38,8 +38,8 @@ docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
     - Approach #2 - `docker compose -f compose.exitnode-direct.yaml up -d`.
 7. [Approve the exit node](https://tailscale.com/docs/features/exit-nodes/configure) in the Tailscale admin console.
 8. You can now access the UI on docker host's IP on port 8090 by default. For basic auth, sign in as `admin` with your UI password.
-8. Keep a separate management connection available during testing. Select the exit node on a test client and compare its public IP with the dashboard. Disconnect the VPN in ServerSelect and check that the client loses internet access. Reconnect the VPN when finished.
-9. When stopping the stack, use the same file you used to start it
+9. Keep a separate management connection available during testing. Select the exit node on a test client and compare its public IP with the dashboard. Disconnect the VPN in ServerSelect and check that the client loses internet access. Reconnect the VPN when finished.
+10. When stopping the stack, use the same file you used to start it
     - Approach #1 — `docker compose -f compose.exitnode.yaml down`
     - Approach #2 — `docker compose -f compose.exitnode-direct.yaml down`
 

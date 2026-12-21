@@ -26,13 +26,37 @@ try {
   await page.locator("tbody tr").first().waitFor();
   await clearDefaults();
   assert.equal(await page.title(), "Gluetun ServerSelect");
+  const restore = page.getByRole("switch", {
+    name: "Restore previous server/filters on startup",
+  });
+  for (const enabled of [false, true]) {
+    await button("Settings").click();
+    await restore.waitFor();
+    assert.equal(await restore.isChecked(), enabled);
+    await page
+      .getByText(
+        "When off, startup settings default to what is configured in the Gluetun container",
+      )
+      .waitFor();
+    await restore.click();
+    await page
+      .locator(
+        enabled ? "[role=switch]:not(:checked)" : "[role=switch]:checked",
+      )
+      .waitFor();
+    await button("Close").click();
+    await page.reload();
+    await page.locator("tbody tr").first().waitFor();
+  }
+  await clearDefaults();
   async function checkRandom() {
     const count = Number(await page.locator(".count").textContent());
     await button("Random").click();
     const dialog = page.getByRole("dialog", {
-      name: "Let Gluetun choose a server?",
+      name: "Let Gluetun choose automatically using selected filters?",
     });
     await dialog.waitFor();
+    assert.doesNotMatch(await dialog.innerText(), /windscribe\.example/);
     assert.ok(
       (await dialog.innerText()).includes(
         count === 1 ? "Only one server" : count + " matching servers",

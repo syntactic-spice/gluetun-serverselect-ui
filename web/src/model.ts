@@ -39,6 +39,8 @@ export interface Server
   hostname: string;
 }
 export interface State {
+  restoreOnStartup: boolean;
+  browse?: Filters;
   probe?: { done: number; total: number };
   activeId?: string;
   catalogRevision?: number;
