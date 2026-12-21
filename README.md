@@ -2,7 +2,7 @@
 
 A webUI for [Gluetun](https://github.com/passteque/gluetun) that allows you to switch servers. Shows only the servers available for the configured VPN provider. You can use it anywhere you use Gluetun.
 
-My main use case is in a self-hosted **Tailscale VPN exit node** (similar to Mullvad exit nodes, but with a different provider) so internet traffic can still go through a VPN when connected to tailnet. I've also provided that setup [as an example](#example-tailscale-vpn-exit-node-setup).
+My main use case is in a self-hosted **Tailscale VPN exit node** (similar to Mullvad exit nodes, but with a different provider) so internet traffic can still go through a VPN when connected to tailnet. I've also provided that setup [as an example](compose-examples/tailscale-exitnode).
 
 ---
 ## Features
