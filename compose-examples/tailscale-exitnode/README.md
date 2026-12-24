@@ -13,7 +13,7 @@ Your device's download speed is limited by VPN upload, which can be a major bott
 ```
 Webpage -> VPN (down) -> [Exit node] -> [Device]
 ```
-Since tailnet traffic is encrypted anyway, you may find it acceptable to not have it go via VPN.
+Since tailnet traffic is encrypted anyway, you may find it acceptable to not have it go via VPN. However, Tailscale's servers, relays and your tailnet peers can see the exit node's real public IP.
 
 Approach #1 is probably more widely compatible, but in my testing #2 was significantly faster.
 Both have the same setup steps.
@@ -38,7 +38,7 @@ docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
     - Approach #2 - `docker compose -f compose.exitnode-direct.yaml up -d`.
 7. [Approve the exit node](https://tailscale.com/docs/features/exit-nodes/configure) in the Tailscale admin console.
 8. You can now access the UI on docker host's IP on port 8090 by default. For basic auth, sign in as `admin` with your UI password.
-9. Keep a separate management connection available during testing. Select the exit node on a test client and compare its public IP with the dashboard. Disconnect the VPN in ServerSelect and check that the client loses internet access. Reconnect the VPN when finished.
+9. Keep a separate management connection available during testing. Select the exit node on a test client and compare its public IP with the dashboard. Disconnect the VPN in ServerSelect and check that the client loses internet access. Reconnect the VPN, then restart the Gluetun container with `docker restart` while the client repeatedly checks its public IP. Requests may fail, but your real IP should never appear.
 10. When stopping the stack, use the same file you used to start it
     - Approach #1 — `docker compose -f compose.exitnode.yaml down`
     - Approach #2 — `docker compose -f compose.exitnode-direct.yaml down`
@@ -47,6 +47,6 @@ docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
 
 Approach #1 uses [userspace routing](https://tailscale.com/docs/reference/kernel-vs-userspace-routers), which supports TCP and UDP with limited ICMP support. Tailscale starts after Gluetun is healthy. Switching interrupts active flows and may temporarily disconnect the exit node.
 
-In Approach #2, Tailscale uses the host’s ordinary network path for connections to peers, relays and Tailscale’s control service. The node routes forwarded IPv4 traffic from exit-node clients through Gluetun and blocks forwarded IPv6 traffic. Both network containers need access to `/dev/net/tun`.
+In Approach #2, Tailscale uses the host’s ordinary network path for connections to peers, relays and Tailscale’s control service. The node routes forwarded IPv4 traffic from exit-node clients through Gluetun and blocks forwarded IPv6 traffic. To avoid leaks while Gluetun restarts, Tailscale sends this traffic to a fixed MAC address that Gluetun adopts only after it blocks forwarding outside the VPN. Both network containers need access to `/dev/net/tun`.
 
 The default Docker subnet is `10.203.247.0/28`. If it overlaps a LAN, VPN or Docker network, set `EXIT_NETWORK_PREFIX` to three unused private IPv4 octets, such as `10.42.99`. On legacy iptables kernels, set `TS_FIREWALL_MODE=iptables`.

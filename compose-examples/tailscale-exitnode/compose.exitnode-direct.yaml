@@ -2,6 +2,10 @@
 # set EXIT_NETWORK_PREFIX in the .env file to three unused private IPv4 octets, e.g. 10.24.55.
 name: gluetun-tailscale-direct
 
+# Tailscale forwards exit traffic only to this MAC. Gluetun adopts it once its
+# FORWARD policy is DROP, so nothing is forwarded while Gluetun (re)starts.
+x-vpn-gateway-mac: &vpn-gateway-mac "02:67:6c:75:65:02"
+
 services:
   gluetun:
     image: qmcgaw/gluetun:3.41.4-rc2
@@ -24,7 +28,17 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
+    # Docker enables forwarding before Gluetun can set up its firewall. Try the
+    # iptables backends in the same order as Gluetun, and keep the MAC change last.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        iptables -P FORWARD DROP || iptables-legacy -P FORWARD DROP
+        ip link set dev eth0 address "$${VPN_GATEWAY_MAC}"
+        exec /gluetun-entrypoint
     environment:
+      VPN_GATEWAY_MAC: *vpn-gateway-mac
       VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
       VPN_TYPE: ${VPN_TYPE:-wireguard}
       VPN_INTERFACE: tun0
@@ -101,6 +115,8 @@ services:
       - /bin/sh
       - -ec
       - |
+        # Never resolve the gateway by ARP. See x-vpn-gateway-mac above.
+        ip -4 neigh replace "$${VPN_GATEWAY}" lladdr "$${VPN_GATEWAY_MAC}" dev eth0 nud permanent
         ip -4 route replace default via "$${VPN_GATEWAY}" dev eth0 table 101
         ip -4 rule add pref 100 iif tailscale0 lookup 101
         ip -4 rule add pref 101 iif tailscale0 unreachable
@@ -116,6 +132,7 @@ services:
     restart: unless-stopped
     environment:
       VPN_GATEWAY: ${EXIT_NETWORK_PREFIX:-10.203.247}.2
+      VPN_GATEWAY_MAC: *vpn-gateway-mac
       TS_HOSTNAME: ${TS_HOSTNAME:-gluetun-exit}
       TS_AUTHKEY: ${TS_AUTHKEY:?Provide a Tailscale auth key}
       TS_AUTH_ONCE: "true"
