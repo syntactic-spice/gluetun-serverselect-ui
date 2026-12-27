@@ -21,6 +21,7 @@ services:
       WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
       OPENVPN_USER: ${OPENVPN_USER:-}
       OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
+      VPN_INTERFACE: tun0
       UPDATER_PERIOD: 480h
       # When Gluetun's filters are enabled, they serve as initial settings for the filter UI
       # Check available filters for your provider here:
@@ -31,6 +32,8 @@ services:
       # SERVER_CITIES:
       # ...
     configs:
+      - source: killswitch
+        target: /iptables/post-rules.txt
       - source: control
         target: /gluetun/auth/config.toml
     volumes:
@@ -67,6 +70,14 @@ services:
         condition: service_healthy
         restart: true
     restart: unless-stopped
+    # Docker ignores depends_on after a host reboot. Wait for tun0, which Gluetun
+    # creates only after its firewall is up, so no connection starts outside the VPN.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        until ip link show dev tun0 >/dev/null 2>&1; do sleep 1; done
+        exec /usr/local/bin/containerboot
     environment:
       TS_HOSTNAME: ${TS_HOSTNAME:-gluetun-exit}
       TS_AUTHKEY: ${TS_AUTHKEY:?Provide a Tailscale auth key}
@@ -78,6 +89,13 @@ services:
       - tailscale-state:/var/lib/tailscale
 
 configs:
+  # Gluetun accepts established connections on any interface. Drop those still using
+  # the VPN address on eth0, or they leak when the VPN stops. Tailscale also forwards
+  # tailnet connections to localhost, so block the control server there.
+  killswitch:
+    content: |
+      iptables -I OUTPUT -o eth0 -m addrtype ! --src-type LOCAL --limit-iface-out -j DROP
+      iptables -I INPUT -i lo -p tcp --dport 8000 -j DROP
   # Add permissions to allow the ui container to control Gluetun via the API KEY
   control:
     content: |

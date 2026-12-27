@@ -47,6 +47,8 @@ docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
 
 Approach #1 uses [userspace routing](https://tailscale.com/docs/reference/kernel-vs-userspace-routers), which supports TCP and UDP with limited ICMP support. Tailscale starts after Gluetun is healthy. Switching interrupts active flows and may temporarily disconnect the exit node.
 
+Tailscale shares the Gluetun container's network in this approach. Stopping, starting or switching the VPN in ServerSelect is fine, but if the Gluetun container itself restarts (e.g. after a crash or `docker restart`), the exit node stays offline until you restart Tailscale with `docker compose -f compose.exitnode.yaml restart tailscale`. To restart Gluetun by hand, use `docker compose -f compose.exitnode.yaml restart gluetun`, which restarts Tailscale too.
+
 In Approach #2, Tailscale uses the host’s ordinary network path for connections to peers, relays and Tailscale’s control service. The node routes forwarded IPv4 traffic from exit-node clients through Gluetun and blocks forwarded IPv6 traffic. To avoid leaks while Gluetun restarts, Tailscale sends this traffic to a fixed MAC address that Gluetun adopts only after it blocks forwarding outside the VPN. Both network containers need access to `/dev/net/tun`.
 
 The default Docker subnet is `10.203.247.0/28`. If it overlaps a LAN, VPN or Docker network, set `EXIT_NETWORK_PREFIX` to three unused private IPv4 octets, such as `10.42.99`. On legacy iptables kernels, set `TS_FIREWALL_MODE=iptables`.
