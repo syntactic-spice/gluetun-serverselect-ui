@@ -34,7 +34,7 @@ My main use case is in a self-hosted **Tailscale VPN exit node** (similar to Mul
 ## Usage
 Use the [general usage example](compose-examples/general-usage) or copy the files below. After configuring `.env`, run `docker compose up -d --wait`.
 
-* Recommend `gluetun:3.41.4` or later, since it fixes [this bug](https://github.com/passteque/gluetun/pull/3485)
+* Recommend `gluetun:v3.41.4` or later, since it fixes [this bug](https://github.com/passteque/gluetun/pull/3485)
 * Gluetun and the UI need to share a compose network and a catalog volume
 * If Gluetun's filter variables (e.g. `SERVER_COUNTRIES`, see [here](https://github.com/qdm12/gluetun-wiki/tree/latest/setup/providers)) are enabled, ServerSelect uses them as default filters on startup. You can override them in the filters UI or use **Clear all** to show the full catalog for your provider
 * Follow comments in `.env`
@@ -47,7 +47,7 @@ Use the [general usage example](compose-examples/general-usage) or copy the file
 
 ######## Shared variables ########
 # Generate API key by running
-# docker run --rm qmcgaw/gluetun:3.41.4 genkey
+# docker run --rm qmcgaw/gluetun:v3.41.4 genkey
 GLUETUN_API_KEY=
 
 ######## ServerSelect WebUI variables ########
@@ -92,7 +92,7 @@ name: gluetun
 
 services:
   gluetun:
-    image: qmcgaw/gluetun:3.41.4
+    image: qmcgaw/gluetun:v3.41.4
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     restart: unless-stopped

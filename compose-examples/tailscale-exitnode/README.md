@@ -27,7 +27,7 @@ chmod 600 .env
 ```
 2. Generate API key for Gluetun's control endpoint:
 ```sh
-docker run --rm qmcgaw/gluetun:3.41.4 genkey
+docker run --rm qmcgaw/gluetun:v3.41.4 genkey
 ```
 3. Collect/generate your VPN credentials, which depends on your provider. Instructions in [Gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/latest/setup/providers).
 4. Add new Linux server in your Tailscale machines console. Note the auth key.

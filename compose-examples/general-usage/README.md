@@ -9,7 +9,7 @@ From this directory, create a private configuration file and generate a Gluetun 
 ```sh
 cp -n .env.example .env
 chmod 600 .env
-docker run --rm qmcgaw/gluetun:3.41.4 genkey
+docker run --rm qmcgaw/gluetun:v3.41.4 genkey
 ```
 
 Follow comments in the `.env`: set `GLUETUN_API_KEY` to the generated key, choose a separate strong `UI_PASSWORD`, and enter your [VPN provider settings](https://github.com/qdm12/gluetun-wiki/tree/latest/setup/providers). The dashboard defaults to port 8090 on all host interfaces. Set `UI_PORT` in `.env` to change the host port and use that port in the dashboard URL. Set `UI_BIND=127.0.0.1` for local access only.

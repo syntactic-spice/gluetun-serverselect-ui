@@ -4,7 +4,7 @@ name: gluetun-tailscale-direct
 
 services:
   gluetun:
-    image: qmcgaw/gluetun:3.41.4
+    image: qmcgaw/gluetun:v3.41.4
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     networks:

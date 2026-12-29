@@ -14,3 +14,6 @@ glob_scan_max_depth = 32
 "**/.env.development" = "deny"
 "**/.env.test" = "deny"
 "**/.env.*.local" = "deny"
+
+[permissions.serverselect.network]
+enabled = true
