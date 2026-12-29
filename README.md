@@ -32,13 +32,12 @@ My main use case is in a self-hosted **Tailscale VPN exit node** (similar to Mul
 | ![VPN disconnected](assets/hero-disconnected.png) |
 
 ## Usage
-You can get the compose files [here](compose-examples/general-usage) or copy them below.
-These are assumed to be two separate compose projects (your gluetun project + separate webui) with a shared `.env` file. But you could also combine them into the same compose file.
+Use the [general usage example](compose-examples/general-usage) or copy the files below. After configuring `.env`, run `docker compose up -d --wait`.
 
-* Recommend `gluetun:3.41.4-rc2` or later, since it fixes [this bug](https://github.com/passteque/gluetun/pull/3485)
-* Attach to the same docker network as your Gluetun instance
-* Use a shared volume for the server catalog (`/gluetun` inside your gluetun container)
-* If Gluetun's filter variables (e.g. `SERVER_COUNTRIES`, see [here](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers)) are enabled, ServerSelect uses them as default filters on startup. You can override them in the filters UI or use **Clear all** to show the full catalog for your provider
+* Recommend `gluetun:3.41.4` or later, since it fixes [this bug](https://github.com/passteque/gluetun/pull/3485)
+* Gluetun and the UI need to share a compose network and a catalog volume
+* If Gluetun's filter variables (e.g. `SERVER_COUNTRIES`, see [here](https://github.com/qdm12/gluetun-wiki/tree/latest/setup/providers)) are enabled, ServerSelect uses them as default filters on startup. You can override them in the filters UI or use **Clear all** to show the full catalog for your provider
+* Follow comments in `.env`
 
 |  `.env` file: |
 | :---: |
@@ -48,7 +47,7 @@ These are assumed to be two separate compose projects (your gluetun project + se
 
 ######## Shared variables ########
 # Generate API key by running
-# docker run --rm qmcgaw/gluetun:3.41.4-rc2 genkey
+# docker run --rm qmcgaw/gluetun:3.41.4 genkey
 GLUETUN_API_KEY=
 
 ######## ServerSelect WebUI variables ########
@@ -69,7 +68,9 @@ TRUSTED_PROXIES=
 # SERVERSELECT_USER=1000:1000
 
 ######## Gluetun variables ########
-VPN_SERVICE_PROVIDER=windscribe
+# To find instructions for your VPN provider, check:
+# https://github.com/qdm12/gluetun-wiki/tree/latest/setup/providers
+VPN_SERVICE_PROVIDER=protonvpn
 # VPN_TYPE = wireguard|openvpn
 VPN_TYPE=wireguard
 WIREGUARD_PRIVATE_KEY=
@@ -80,15 +81,47 @@ OPENVPN_USER=
 OPENVPN_PASSWORD=
 ```
 
-| `compose.serverselect.yaml`: |
-| :---: |
+**`compose.yaml`**
 
 ```yaml
-# compose.serverselect.yaml
-
-name: gluetun-dashboard
+name: gluetun
 
 services:
+  gluetun:
+    image: qmcgaw/gluetun:3.41.4
+    cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun:/dev/net/tun]
+    restart: unless-stopped
+    # Podman may not inherit a health check from the image.
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    environment:
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-protonvpn}
+      VPN_TYPE: ${VPN_TYPE:-wireguard}
+      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
+      WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
+      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
+      OPENVPN_USER: ${OPENVPN_USER:-}
+      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
+      UPDATER_PERIOD: 480h
+      # When Gluetun's filters are enabled, they serve as initial settings for the filter UI
+      # Check available filters for your provider here:
+      # https://github.com/qdm12/gluetun-wiki/tree/latest/setup/providers
+      # You can just leave them out:
+      #
+      # SERVER_COUNTRIES: Netherlands,Singapore
+      # SERVER_CITIES:
+      # ...
+    configs:
+      - source: control
+        target: /gluetun/auth/config.toml
+    volumes:
+      - catalog:/gluetun
+
   serverselect:
     user: "${SERVERSELECT_USER:-65532:65532}"
     image: ghcr.io/syntactic-spice/gluetun-serverselect-ui:latest
@@ -109,62 +142,7 @@ services:
       - catalog:/gluetun:ro
       - state:/data
 
-# Match the network and catalog volume created by compose.gluetun.yaml.
-networks:
-  default:
-    external: true
-    name: gluetun_default
-
-volumes:
-  catalog:
-    external: true
-    name: gluetun_catalog
-  state:
-```
-
-| `compose.gluetun.yaml`, adapt to your project: |
-| :---: |
-
-```yaml
-name: gluetun
-
-services:
-  gluetun:
-    image: qmcgaw/gluetun:3.41.4-rc2
-    cap_add: [NET_ADMIN]
-    devices: [/dev/net/tun:/dev/net/tun]
-    restart: unless-stopped
-    # Podman may not inherit a health check from the image.
-    healthcheck:
-      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 60s
-    environment:
-      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
-      VPN_TYPE: ${VPN_TYPE:-wireguard}
-      WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
-      WIREGUARD_PRESHARED_KEY: ${WIREGUARD_PRESHARED_KEY:-}
-      WIREGUARD_ADDRESSES: ${WIREGUARD_ADDRESSES:-}
-      OPENVPN_USER: ${OPENVPN_USER:-}
-      OPENVPN_PASSWORD: ${OPENVPN_PASSWORD:-}
-      UPDATER_PERIOD: 480h
-      # When Gluetun's filters are enabled, they serve as initial settings for the filter UI
-      # Check available filters for your provider here:
-      # https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers
-      # You can just leave them out:
-      #
-      # SERVER_COUNTRIES: Netherlands,Singapore
-      # SERVER_CITIES:
-      # ...
-    configs:
-      - source: control
-        target: /gluetun/auth/config.toml
-    volumes:
-      - catalog:/gluetun
-
-# Add permissions to allow the ui container to control Gluetun via the API KEY
+# Limit ServerSelect to the Gluetun control routes it uses.
 configs:
   control:
     content: |
@@ -175,7 +153,9 @@ configs:
       apikey = "${GLUETUN_API_KEY:?Generate a Gluetun API key}"
 volumes:
   catalog:
+  state:
 ```
+
 ### Optional ServerSelect settings
 
 Add these settings to the `environment` section of the `serverselect` service. Compose only passes values from `.env` to the container when the service references them.
@@ -203,7 +183,7 @@ The UI polls Gluetun every five seconds and streams changes to the browser. By d
 | :---: |
 | ![Settings with startup restoration turned off](assets/settings.png) |
 
-| Random |
+| Random from filtered list |
 | :---: |
 | ![Random confirmation for three matching servers](assets/random.png) |
 

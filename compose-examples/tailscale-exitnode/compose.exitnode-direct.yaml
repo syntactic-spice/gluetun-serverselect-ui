@@ -4,7 +4,7 @@ name: gluetun-tailscale-direct
 
 services:
   gluetun:
-    image: qmcgaw/gluetun:3.41.4-rc2
+    image: qmcgaw/gluetun:3.41.4
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun:/dev/net/tun]
     networks:
@@ -25,7 +25,7 @@ services:
       retries: 3
       start_period: 60s
     environment:
-      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-windscribe}
+      VPN_SERVICE_PROVIDER: ${VPN_SERVICE_PROVIDER:-protonvpn}
       VPN_TYPE: ${VPN_TYPE:-wireguard}
       VPN_INTERFACE: tun0
       WIREGUARD_PRIVATE_KEY: ${WIREGUARD_PRIVATE_KEY:-}
@@ -36,7 +36,7 @@ services:
       UPDATER_PERIOD: 480h
       # When Gluetun's filters are enabled, they serve as initial settings for the filter UI
       # Check available filters for your provider here:
-      # https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers
+      # https://github.com/qdm12/gluetun-wiki/tree/latest/setup/providers
       # You can just leave them out:
       #
       # SERVER_COUNTRIES: Netherlands,Singapore

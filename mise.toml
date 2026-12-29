@@ -64,8 +64,7 @@ run = [
   "docker-compose --env-file /dev/null -f compose.dev.yaml config --quiet",
   "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode/compose.exitnode.yaml config --quiet",
   "TS_AUTHKEY=placeholder docker-compose --env-file /dev/null -f compose-examples/tailscale-exitnode/compose.exitnode-direct.yaml config --quiet",
-  "docker-compose --env-file /dev/null -f compose-examples/general-usage/compose.gluetun.yaml config --quiet",
-  "docker-compose --env-file /dev/null -f compose-examples/general-usage/compose.serverselect.yaml config --quiet"
+  "docker-compose --env-file /dev/null -f compose-examples/general-usage/compose.yaml config --quiet"
 ]
 
 [tasks.release]
