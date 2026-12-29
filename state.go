@@ -32,6 +32,9 @@ type savedSelection struct {
 }
 
 type saved struct {
+	ThemeOverride    string               `json:"themeOverride,omitempty"`
+	ThemeMode        string               `json:"themeMode,omitempty"`
+	LabelOverride    string               `json:"labelOverride,omitempty"`
 	RestoreOnStartup bool                 `json:"restoreOnStartup"`
 	Previous         *savedSelection      `json:"previous,omitempty"`
 	Favorites        []string             `json:"favorites"`
@@ -59,6 +62,8 @@ type dashboard struct {
 	Error           string         `json:"error"`
 	Source          string         `json:"source"`
 	Mock            bool           `json:"mock"`
+	InstanceLabel   string         `json:"instanceLabel,omitempty"`
+	InstanceTheme   string         `json:"instanceTheme,omitempty"`
 	Auth            string         `json:"auth"`
 }
 

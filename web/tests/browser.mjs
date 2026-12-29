@@ -9,11 +9,8 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   page.setDefaultTimeout(5000);
   await page.goto(base);
-  assert.equal(
-    (await (await page.request.get(base + "/api/state")).json()).mock,
-    true,
-    "Refusing to switch a live VPN",
-  );
+  const initial = await (await page.request.get(base + "/api/state")).json();
+  assert.equal(initial.mock, true, "Refusing to switch a live VPN");
   const button = (name) => page.getByRole("button", { name, exact: true });
   async function clearDefaults() {
     const filters = page.getByRole("button", { name: /^Filters ·/ });
@@ -24,8 +21,84 @@ try {
     }
   }
   await page.locator("tbody tr").first().waitFor();
+  const root = page.locator("html");
+  async function chooseAppearance(name) {
+    await button(name).click();
+    await page
+      .locator('#appearance button:enabled[aria-pressed="true"]')
+      .first()
+      .waitFor();
+  }
+  await button("Appearance").click();
+  const backgrounds = new Set();
+  for (const mode of ["Light", "Dark"]) {
+    await chooseAppearance(mode);
+    for (const palette of [
+      "Gruvbox",
+      "Midnight",
+      "Orchid",
+      "Evergreen",
+      "Ember",
+      "Glacier",
+      "Rosewater",
+    ]) {
+      await chooseAppearance(palette);
+      assert.equal(await button(palette).getAttribute("aria-pressed"), "true");
+      backgrounds.add(
+        await root.evaluate((el) => getComputedStyle(el).backgroundColor),
+      );
+    }
+  }
+  assert.equal(backgrounds.size, 14);
+  await chooseAppearance("System");
+  const other = await browser.newPage({ colorScheme: "light" });
+  await other.goto(base);
+  await other
+    .locator('html[data-palette="Rosewater"][data-theme="light"]')
+    .waitFor();
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await page.locator('html[data-theme="' + colorScheme + '"]').waitFor();
+  }
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page.locator("tbody tr").first().waitFor();
+  assert.equal(await root.getAttribute("data-palette"), "Rosewater");
+  await button("Appearance").click();
+  assert.equal(await button("System").getAttribute("aria-pressed"), "true");
+  await chooseAppearance("Dark");
+  await other.locator('html[data-theme="dark"]').waitFor();
+  await other.close();
+  const reset = page.getByRole("button", { name: /^Use instance default/ });
+  const defaultPalette = (await reset.textContent()).match(/\((\w+)\)/)[1];
+  await reset.click();
+  await reset.waitFor({ state: "detached" });
+  assert.equal(await root.getAttribute("data-palette"), defaultPalette);
+  if (initial.themeOverride) await chooseAppearance(initial.themeOverride);
+  if (initial.themeMode === "light") await chooseAppearance("Light");
+  if (initial.themeMode === "system") await chooseAppearance("System");
+  await page.keyboard.press("Escape");
   await clearDefaults();
-  assert.equal(await page.title(), "Gluetun ServerSelect");
+  async function editLabel(value) {
+    await button("Edit instance label").click();
+    await page.getByRole("textbox", { name: "Instance label" }).fill(value);
+    await button("Save").click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+  }
+  const badge = page.locator(".instance-label");
+  await editLabel("Home & Office");
+  await page.reload();
+  await badge.waitFor();
+  assert.equal(await badge.textContent(), "Home & Office");
+  assert.equal(await page.title(), "Home & Office · Gluetun ServerSelect");
+  await editLabel("");
+  if (initial.instanceLabel) {
+    assert.equal(await badge.textContent(), initial.instanceLabel);
+  } else {
+    assert.equal(await badge.count(), 0);
+    assert.equal(await page.title(), "Gluetun ServerSelect");
+  }
+  if (initial.labelOverride) await editLabel(initial.labelOverride);
   const restore = page.getByRole("switch", {
     name: "Restore previous server/filters on startup",
   });
@@ -178,8 +251,6 @@ try {
     await page.locator("tbody .ms").filter({ hasText: /ms/ }).count(),
     20,
   );
-  await button("Use light theme").click();
-  await button("Use dark theme").click();
   await button("Activity history").click();
   await button("Close").click();
   const row = page.locator("tbody tr").filter({ hasText: "Sydney" });
@@ -337,6 +408,8 @@ try {
   await button("Disconnect").waitFor();
   // A failed rollback must not permanently disable server selection.
   const failed = await (await page.request.get(base + "/api/state")).json();
+  delete failed.labelOverride;
+  delete failed.instanceLabel;
   failed.status.filters = {};
   failed.status.state = "connecting";
   failed.status.healthy = false;
@@ -349,6 +422,20 @@ try {
   await page.reload();
   await page.getByText("Connection unverified", { exact: true }).waitFor();
   assert.equal(await landscape.getAttribute("data-scene"), "storm");
+  assert.equal(await badge.count(), 0);
+  await button("Edit instance label").click();
+  await button("Cancel").click();
+  failed.instanceLabel = "Home & Office – London gateway";
+  await page.reload();
+  await page.locator("header").getByText(failed.instanceLabel).waitFor();
+  assert.equal(
+    await page.title(),
+    `${failed.instanceLabel} · Gluetun ServerSelect`,
+  );
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    320,
+  );
   await row.waitFor();
   assert.equal(await button("Reconnect").isEnabled(), true);
   await checkReconnect();

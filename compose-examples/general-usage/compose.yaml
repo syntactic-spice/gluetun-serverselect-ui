@@ -48,6 +48,8 @@ services:
     environment:
       GLUETUN_URL: ${GLUETUN_URL:-}
       GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
+      INSTANCE_LABEL: ${INSTANCE_LABEL:-}
+      INSTANCE_THEME: ${INSTANCE_THEME:-}
       AUTH_MODE: ${AUTH_MODE:-basic}
       UI_PASSWORD: ${UI_PASSWORD:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}

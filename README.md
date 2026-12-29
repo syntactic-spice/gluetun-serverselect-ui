@@ -51,6 +51,10 @@ Use the [general usage example](compose-examples/general-usage) or copy the file
 GLUETUN_API_KEY=
 
 ######## ServerSelect WebUI variables ########
+# Optional label shown in the header and browser tab
+# Use it to distinguish multiple ServerSelect containers
+# INSTANCE_LABEL=Home
+# INSTANCE_THEME=Gruvbox
 # Gluetun control server URL, without /v1
 GLUETUN_URL=http://gluetun:8000
 # Set UI_BIND to 127.0.0.1 to restrict to localhost e.g. when using a reverse proxy
@@ -134,6 +138,8 @@ services:
     environment:
       GLUETUN_URL: ${GLUETUN_URL:-}
       GLUETUN_API_KEY: ${GLUETUN_API_KEY:?Generate a Gluetun API key}
+      INSTANCE_LABEL: ${INSTANCE_LABEL:-}
+      INSTANCE_THEME: ${INSTANCE_THEME:-}
       AUTH_MODE: ${AUTH_MODE:-basic}
       UI_PASSWORD: ${UI_PASSWORD:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
@@ -163,6 +169,8 @@ Add these settings to the `environment` section of the `serverselect` service. C
 | Setting | Default or purpose |
 | --- | --- |
 | `GLUETUN_API_KEY_FILE` | Path inside the container to a file containing the Gluetun API key (e.g. if using docker secrets instead of .env var). |
+| `INSTANCE_LABEL` | Optional name shown at the top and in browser tab title. Can be edited from the UI. Use it to distinguish multiple ServerSelect containers. |
+| `INSTANCE_THEME` | Default theme, case insensitive. Choose Gruvbox (default), Midnight, Orchid, Evergreen, Ember, Glacier, or Rosewater. Can be edited from the UI. |
 | `UI_PASSWORD_FILE` | Path inside the container to a file containing the basic auth password. |
 | `SERVERS_PATH` | `/gluetun`, containing `servers.json` or `servers/<provider>.json` |
 | `DATA_DIR` | `/data` in the image. State is saved atomically to `state.json`. |
@@ -201,3 +209,5 @@ mise install
 mise run setup
 mise run dev
 ```
+
+The demo uses `Local` as its default label. Start it with `INSTANCE_LABEL="Home VPN" mise run dev` to change the default or `INSTANCE_LABEL="" mise run dev` to leave it blank. The pencil remains available either way. Overrides persist in the demo’s data directory.

@@ -127,6 +127,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	app.state.InstanceLabel = strings.TrimSpace(os.Getenv("INSTANCE_LABEL"))
+	app.state.InstanceTheme = strings.TrimSpace(os.Getenv("INSTANCE_THEME"))
 	app.probeContext = ctx
 	go app.poll(ctx)
 	server := http.Server{Addr: env("LISTEN_ADDR", ":8090"), Handler: auth.protect(app.routes()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}

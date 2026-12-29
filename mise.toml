@@ -18,7 +18,7 @@ run = "CGO_ENABLED=0 go build -tags production -trimpath -o bin/serverselect ."
 depends = ["dev:api", "dev:web"]
 
 [tasks."dev:api"]
-run = "MOCK=true AUTH_MODE=none LISTEN_ADDR=127.0.0.1:8090 DATA_DIR=data/mock go run ."
+run = 'INSTANCE_LABEL="${INSTANCE_LABEL-Local}" MOCK=true AUTH_MODE=none LISTEN_ADDR=127.0.0.1:8090 DATA_DIR=data/mock go run .'
 
 [tasks."dev:web"]
 run = "npm run dev --prefix web"

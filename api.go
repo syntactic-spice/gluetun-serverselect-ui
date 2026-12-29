@@ -7,13 +7,18 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"serverselect/internal/catalog"
 	"serverselect/internal/vpn"
 )
 
 type request struct {
+	ThemeOverride    *string     `json:"themeOverride"`
+	ThemeMode        *string     `json:"themeMode"`
+	LabelOverride    *string     `json:"labelOverride"`
 	RestoreOnStartup *bool       `json:"restoreOnStartup"`
 	Confirmed        int         `json:"confirmed"`
 	Force            bool        `json:"force"`
@@ -116,14 +121,40 @@ func (a *application) action(w http.ResponseWriter, r *http.Request) {
 	var target vpn.Filters
 	switch q.Action {
 	case "settings":
-		if q.RestoreOnStartup == nil {
-			fail(400, "Missing startup preference")
+		if q.RestoreOnStartup == nil && q.LabelOverride == nil && q.ThemeOverride == nil && q.ThemeMode == nil {
+			fail(400, "Missing settings")
 			return
 		}
-		old := a.state.RestoreOnStartup
-		a.state.RestoreOnStartup = *q.RestoreOnStartup
+		old := a.state.saved
+		next := old
+		if q.ThemeOverride != nil {
+			if !slices.Contains([]string{"", "Gruvbox", "Midnight", "Orchid", "Evergreen", "Ember", "Glacier", "Rosewater"}, *q.ThemeOverride) {
+				fail(400, "Unknown palette")
+				return
+			}
+			next.ThemeOverride = *q.ThemeOverride
+		}
+		if q.ThemeMode != nil {
+			if !slices.Contains([]string{"light", "dark", "system"}, *q.ThemeMode) {
+				fail(400, "Unknown appearance mode")
+				return
+			}
+			next.ThemeMode = *q.ThemeMode
+		}
+		if q.LabelOverride != nil {
+			label := strings.TrimSpace(*q.LabelOverride)
+			if utf8.RuneCountInString(label) > 64 || strings.ContainsAny(label, "\r\n") {
+				fail(400, "Use a single line of up to 64 characters")
+				return
+			}
+			next.LabelOverride = label
+		}
+		if q.RestoreOnStartup != nil {
+			next.RestoreOnStartup = *q.RestoreOnStartup
+		}
+		a.state.saved = next
 		if err := a.save(); err != nil {
-			a.state.RestoreOnStartup = old
+			a.state.saved = old
 			fail(500, "Could not save settings")
 			return
 		}

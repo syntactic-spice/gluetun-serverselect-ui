@@ -12,7 +12,7 @@ import {
   History,
   ListRestart,
   LoaderCircle,
-  Moon,
+  Pencil,
   Power,
   Radio,
   RefreshCw,
@@ -24,12 +24,12 @@ import {
   Shuffle,
   SlidersHorizontal,
   Star,
-  Sun,
   Zap,
 } from "lucide-react";
 import countries from "i18n-iso-countries";
 import en from "i18n-iso-countries/langs/en.json";
 import { Button } from "./components/ui/button";
+import { Appearance } from "./Appearance";
 import { Modal } from "./Modal";
 import { ServerFilters } from "./ServerFilters";
 import { Landscape } from "./Landscape";
@@ -131,7 +131,13 @@ function App() {
     send,
     clear,
   } = useDashboard();
-  const [light, setLight] = useState(localStorage.getItem("theme") === "light");
+  const instanceLabel = state?.labelOverride || state?.instanceLabel;
+  const [labelDraft, setLabelDraft] = useState<string>();
+  useEffect(() => {
+    document.title = instanceLabel
+      ? `${instanceLabel} · Gluetun ServerSelect`
+      : "Gluetun ServerSelect";
+  }, [instanceLabel]);
   const [tab, setTab] = useState<Filter>("All");
   const [query, setQuery] = useState("");
   // Capture defaults once. Polls and switches can change Gluetun's selected
@@ -149,10 +155,6 @@ function App() {
     title: string;
     description: string;
   }>();
-  useEffect(() => {
-    document.documentElement.dataset.theme = light ? "light" : "dark";
-    localStorage.setItem("theme", light ? "light" : "dark");
-  }, [light]);
   useEffect(() => setPage(0), [tab, query, criteria, sort, asc]);
   if (
     state?.status.provider &&
@@ -166,15 +168,32 @@ function App() {
     setTab("All");
     select(undefined);
   }
-  const theme = light ? "dark" : "light";
   const header = (
     <header>
       <div className="wrap flex items-center justify-between gap-2">
-        <div className="brand flex gap-2.5 items-center">
+        <div className="brand flex min-w-0 gap-2.5 items-center">
           <img width="33" height="37" src="/mark.svg" alt="" />
-          <div>
-            Gluetun <span>ServerSelect</span>
+          <div className="flex min-w-0 items-center gap-2 max-[571px]:flex-col max-[571px]:items-start max-[571px]:gap-0.5">
+            <div className="shrink-0">
+              Gluetun <span>ServerSelect</span>
+            </div>
+            {instanceLabel && (
+              <div className="instance-label truncate" title={instanceLabel}>
+                {instanceLabel}
+              </div>
+            )}
           </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-8 text-(--muted)"
+            aria-label="Edit instance label"
+            title="Edit instance label"
+            disabled={!state || pending}
+            onClick={() => setLabelDraft(state?.labelOverride ?? "")}
+          >
+            <Pencil />
+          </Button>
         </div>
         <div className="flex items-center gap-2">
           {state?.mock && <span className="demo">Demo</span>}
@@ -198,15 +217,11 @@ function App() {
           >
             <Settings />
           </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() => setLight(!light)}
-            title={`Use ${theme} theme`}
-            aria-label={`Use ${theme} theme`}
-          >
-            {light ? <Moon /> : <Sun />}
-          </Button>
+          <Appearance
+            state={state}
+            disabled={!state || pending || !!state.busy || offline}
+            send={send}
+          />
         </div>
       </div>
     </header>
@@ -738,6 +753,56 @@ function App() {
         </section>
         <footer>Server list · {state.source || "Unknown source"}</footer>
       </main>
+      {labelDraft !== undefined && (
+        <Modal
+          title="Edit instance label"
+          close={() => setLabelDraft(undefined)}
+        >
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              send({ action: "settings", labelOverride: labelDraft }, () =>
+                setLabelDraft(undefined),
+              );
+            }}
+          >
+            <label className="search">
+              <input
+                autoFocus
+                aria-label="Instance label"
+                aria-describedby="label-help"
+                placeholder={state.instanceLabel || "e.g. Home VPN"}
+                maxLength={64}
+                value={labelDraft}
+                disabled={pending}
+                onChange={(event) => setLabelDraft(event.target.value)}
+              />
+            </label>
+            <p id="label-help" className="mt-2 text-sm text-(--muted)">
+              Applies to everyone using this instance.{" "}
+              {state.instanceLabel
+                ? `Leave blank to restore “${state.instanceLabel}”.`
+                : "Leave blank to hide the label."}
+            </p>
+            {error && (
+              <p role="alert" className="mt-3 text-sm text-danger">
+                {error}
+              </p>
+            )}
+            <div className="flex gap-2 justify-end mt-6">
+              <Button
+                variant="outline"
+                onClick={() => setLabelDraft(undefined)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={pending || !!busy || offline}>
+                Save
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
       {settings && (
         <Modal title="Settings" close={() => setSettings(false)}>
           <label className="flex items-center justify-between gap-4 font-bold text-sm">

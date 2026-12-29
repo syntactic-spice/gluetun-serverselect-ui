@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { normalize, type Filters, type Server, type State } from "./model";
 export type Action =
+  | { action: "settings"; themeOverride: string }
+  | { action: "settings"; themeMode: string }
+  | { action: "settings"; labelOverride: string }
   | { action: "settings"; restoreOnStartup: boolean }
   | { action: "switch"; id: string; filters: Filters }
   | { action: "random"; filters: Filters; ids?: string[] }
@@ -98,7 +101,7 @@ export function useDashboard() {
     refreshing,
     version,
   ]);
-  async function send(action: Action) {
+  async function send(action: Action, onSuccess?: () => void) {
     if (pending) return;
     setPending(true);
     setError("");
@@ -107,6 +110,7 @@ export function useDashboard() {
       if (result.confirm) return result.confirm;
       const latest = normalize(await request<State>("state"));
       setState(latest);
+      onSuccess?.();
       if (action.action === "refresh") reload((v) => v + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to reach Gluetun");

@@ -51,6 +51,88 @@
   --shadow-panel: 0 3px 6px #5d452314, 0 10px 26px -6px #5d45232b;
   --shadow-dialog: 0 12px 48px #36251247;
 }
+#appearance {
+  width: min(19rem, 92vw);
+  position: fixed;
+  inset: 66px max(4%, (100vw - 1110px) / 2) auto auto;
+  margin: 0;
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
+  color: var(--fg);
+  box-shadow: var(--shadow-dialog);
+}
+#appearance [data-palette="Gruvbox"] {
+  --accent: light-dark(#236e61, #8ec4ae);
+}
+:root[data-palette]:not([data-palette="Gruvbox"]) {
+  --hover: color-mix(in srgb, var(--fg) 8%, var(--panel));
+  --edge: color-mix(in srgb, var(--fg) 21%, var(--panel));
+  --rule: color-mix(in srgb, var(--fg) 12%, var(--panel));
+  --faint: color-mix(in srgb, var(--muted) 90%, var(--panel));
+  --tint: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  --scene: color-mix(in srgb, var(--accent) 6%, var(--base));
+  --ink: light-dark(white, var(--base));
+}
+:root[data-palette="Midnight"],
+#appearance [data-palette="Midnight"] {
+  --base: light-dark(#f1f2ff, #0b1220);
+  --fg: light-dark(#182249, #e4eeff);
+  --accent: light-dark(#354abb, #75c9ff);
+  --muted: light-dark(#505f83, #9db1cb);
+  --panel: light-dark(#ffffff, #152238);
+  --gold: light-dark(#885000, #ffb65e);
+  --danger: light-dark(#bc273b, #ff8993);
+}
+:root[data-palette="Orchid"],
+#appearance [data-palette="Orchid"] {
+  --base: light-dark(#f5f0fc, #191526);
+  --fg: light-dark(#322244, #f5eeff);
+  --accent: light-dark(#7134ad, #c3a1ff);
+  --muted: light-dark(#69547f, #c0b2d7);
+  --panel: light-dark(#fffbff, #282139);
+  --gold: light-dark(#865300, #f8c76d);
+  --danger: light-dark(#b32b47, #ff8f99);
+}
+:root[data-palette="Evergreen"],
+#appearance [data-palette="Evergreen"] {
+  --base: light-dark(#e9f5ee, #0d1b18);
+  --fg: light-dark(#103a2b, #e1f5ed);
+  --accent: light-dark(#006945, #69dfad);
+  --muted: light-dark(#476859, #a4c4b8);
+  --panel: light-dark(#fafffc, #172d28);
+  --gold: light-dark(#815100, #ffca72);
+  --danger: light-dark(#b32e39, #ff9183);
+}
+:root[data-palette="Ember"],
+#appearance [data-palette="Ember"] {
+  --base: light-dark(#fff0e6, #201715);
+  --fg: light-dark(#492719, #ffefe5);
+  --accent: light-dark(#a53d0b, #ffa478);
+  --muted: light-dark(#805741, #d6b7a7);
+  --panel: light-dark(#fffaf6, #332521);
+  --gold: light-dark(#765600, #f2d774);
+  --danger: light-dark(#b01840, #ff899c);
+}
+:root[data-palette="Glacier"],
+#appearance [data-palette="Glacier"] {
+  --base: light-dark(#edf4fa, #091c25);
+  --fg: light-dark(#172d42, #e3faff);
+  --accent: light-dark(#0065a3, #5fdbed);
+  --muted: light-dark(#48647b, #9dc6d5);
+  --panel: light-dark(#ffffff, #11313f);
+  --gold: light-dark(#895000, #ffca70);
+  --danger: light-dark(#b32440, #ff9292);
+}
+:root[data-palette="Rosewater"],
+#appearance [data-palette="Rosewater"] {
+  --base: light-dark(#f9f0f3, #23131f);
+  --fg: light-dark(#392134, #ffe8f5);
+  --accent: light-dark(#a22969, #ff92c6);
+  --muted: light-dark(#735669, #d8adc6);
+  --panel: light-dark(#ffffff, #3b2032);
+  --gold: light-dark(#885200, #ffca77);
+  --danger: light-dark(#b5242b, #ff9485);
+}
 body {
   min-width: 320px;
   font-size: 14px;
@@ -87,6 +169,11 @@ header .wrap {
   font-weight: 600;
   color: var(--muted);
 }
+.instance-label {
+  max-width: 100%;
+  letter-spacing: normal;
+}
+.instance-label,
 .demo,
 .count {
   font-size: 12px;
@@ -663,6 +750,11 @@ dialog::backdrop {
   header button[aria-label="Activity history"] {
     width: 34px;
     padding: 0;
+  }
+}
+@media (max-width: 360px) {
+  .brand img {
+    display: none;
   }
 }
 @media (max-width: 380px) {

@@ -59,6 +59,11 @@ export interface State {
   busy: string;
   error: string;
   source: string;
+  instanceLabel?: string;
+  instanceTheme?: string;
+  themeOverride?: string;
+  themeMode?: string;
+  labelOverride?: string;
   mock: boolean;
   favorites: string[];
   recent: string[];

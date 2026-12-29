@@ -154,3 +154,58 @@ func TestLateConnectionClearsOnlyStartupTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestInstanceLabelOverride(t *testing.T) {
+	dir := t.TempDir()
+	a := demo(t, dir)
+	a.state.InstanceLabel = "Default"
+	post(t, a, `{"action":"settings","restoreOnStartup":true}`, 200)
+	post(t, a, `{"action":"settings","labelOverride":"  Home & Office  "}`, 200)
+	b := demo(t, dir)
+	if b.state.LabelOverride != "Home & Office" || !b.state.RestoreOnStartup || b.state.InstanceLabel != "" {
+		t.Fatal("expected only the override and startup preference to persist")
+	}
+	post(t, b, `{"action":"settings","labelOverride":"one\ntwo"}`, 400)
+	post(t, b, fmt.Sprintf(`{"action":"settings","labelOverride":%q}`, strings.Repeat("a", 65)), 400)
+	b.file = dir
+	post(t, b, `{"action":"settings","labelOverride":"New"}`, 500)
+	if b.state.LabelOverride != "Home & Office" {
+		t.Fatal("failed save changed label")
+	}
+	post(t, a, `{"action":"settings","labelOverride":"   "}`, 200)
+	if a.state.InstanceLabel != "Default" || demo(t, dir).state.LabelOverride != "" {
+		t.Fatal("clearing the override should restore the configured default")
+	}
+}
+
+func TestInstanceAppearance(t *testing.T) {
+	dir := t.TempDir()
+	a := demo(t, dir)
+	a.state.InstanceTheme = "Midnight"
+	post(t, a, `{"action":"settings","themeOverride":"Orchid"}`, 200)
+	post(t, a, `{"action":"settings","themeMode":"system"}`, 200)
+	post(t, a, `{"action":"settings","labelOverride":"Home"}`, 200)
+	b := demo(t, dir)
+	if b.state.ThemeOverride != "Orchid" || b.state.ThemeMode != "system" || b.state.InstanceTheme != "" {
+		t.Fatal("saved palette and mode should survive restart independently of the configured default")
+	}
+	c := demo(t, t.TempDir())
+	if c.state.ThemeOverride != "" || c.state.ThemeMode != "" {
+		t.Fatal("another instance inherited preferences")
+	}
+	post(t, b, `{"action":"settings","themeOverride":"Unknown"}`, 400)
+	post(t, b, `{"action":"settings","themeOverride":"Ember","themeMode":"invalid"}`, 400)
+	if b.state.ThemeOverride != "Orchid" {
+		t.Fatal("invalid request changed palette")
+	}
+	b.file = dir
+	post(t, b, `{"action":"settings","themeOverride":"Ember","themeMode":"light"}`, 500)
+	if b.state.ThemeOverride != "Orchid" || b.state.ThemeMode != "system" {
+		t.Fatal("failed save changed appearance")
+	}
+	post(t, a, `{"action":"settings","themeOverride":""}`, 200)
+	s := demo(t, dir).state
+	if s.ThemeOverride != "" || s.ThemeMode != "system" || s.LabelOverride != "Home" || a.state.InstanceTheme != "Midnight" {
+		t.Fatal("reset should clear only the palette override")
+	}
+}
